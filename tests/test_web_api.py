@@ -1,0 +1,186 @@
+import base64
+import hashlib
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+import urllib.error
+import urllib.request
+
+import yaml
+
+import importlib.util
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("hy2_web_api", ROOT / "v2/lib/web.py")
+WEB = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(WEB)
+
+
+class WebAPIIntegrationTests(unittest.TestCase):
+    """Exercise the real HTTP handler against isolated temporary state."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.base = self.root / "hysteria2-hop"
+        self.nodes = self.base / "nodes"
+        self.outbounds = self.base / ".manager-v2" / "outbounds"
+        self.backups = self.base / ".manager-v2" / "web-backups"
+        self.nodes.mkdir(parents=True)
+        self.outbounds.mkdir(parents=True)
+        self.config_path = self.base / ".manager-v2" / "web.json"
+        salt = b"api-test-salt-16"
+        password_hash = hashlib.pbkdf2_hmac("sha256", b"test-password", salt, 310000).hex()
+        self.config_path.write_text(json.dumps({
+            "username": "admin",
+            "password_salt": salt.hex(),
+            "password_hash": password_hash,
+            "host": "127.0.0.1",
+            "port": 0,
+        }), encoding="utf-8")
+
+        self.patches = [
+            mock.patch.object(WEB, "BASE", self.base),
+            mock.patch.object(WEB, "STATE", self.base / ".manager-v2"),
+            mock.patch.object(WEB, "CONFIG", self.config_path),
+            mock.patch.object(WEB, "NODE_DIR", self.nodes),
+            mock.patch.object(WEB, "OUTBOUND_DIR", self.outbounds),
+            mock.patch.object(WEB, "BACKUP_DIR", self.backups),
+            mock.patch.object(WEB, "LIB", ROOT / "v2/lib"),
+        ]
+        for patcher in self.patches:
+            patcher.start()
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), WEB.Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
+        token = base64.b64encode(b"admin:test-password").decode("ascii")
+        self.auth = "Basic " + token
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        for patcher in reversed(self.patches):
+            patcher.stop()
+        self.tmp.cleanup()
+
+    def request(self, path, method="GET", body=None, auth=True, origin=None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {}
+        if auth:
+            headers["Authorization"] = self.auth
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        if origin is not None:
+            headers["Origin"] = origin
+        req = urllib.request.Request(self.url + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                raw = response.read()
+                return response.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            raw = exc.read()
+            try:
+                payload = json.loads(raw) if raw else None
+            except ValueError:
+                payload = None
+            return exc.code, payload
+
+    def test_health_is_public_but_management_api_requires_auth(self):
+        status, payload = self.request("/health", auth=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+        status, _ = self.request("/api/overview", auth=False)
+        self.assertEqual(status, 401)
+
+    def test_post_rejects_cross_origin_requests(self):
+        status, payload = self.request(
+            "/api/node/action", "POST", {"id": "n1", "action": "start"},
+            origin="http://attacker.invalid",
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("跨站", payload["error"])
+
+    def test_post_rejects_invalid_json_shape(self):
+        req = urllib.request.Request(
+            self.url + "/api/node/action",
+            data=b"[]",
+            headers={"Authorization": self.auth, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            self.fail("expected HTTP 400")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 400)
+            self.assertIn("JSON 对象", exc.read().decode("utf-8"))
+
+    def test_node_lifecycle_routes_dispatch_to_manager_operations(self):
+        operations = [
+            ("/api/node/create", {"id": "香港/节点-01"}, 201, "create_node"),
+            ("/api/node/update", {"id": "香港/节点-01"}, 200, "update_node"),
+            ("/api/node/assign", {"id": "香港/节点-01", "outbound": "edge"}, 200, "assign_outbound"),
+            ("/api/node/delete", {"id": "香港/节点-01"}, 200, "delete_node"),
+            ("/api/node/action", {"id": "香港/节点-01", "action": "restart"}, 200, "service_action"),
+        ]
+        for path, body, expected_status, function in operations:
+            with self.subTest(path=path), mock.patch.object(WEB, function) as operation:
+                if function == "create_node":
+                    operation.return_value = {"id": body["id"]}
+                elif function == "update_node":
+                    operation.return_value = {"message": "updated"}
+                elif function == "delete_node":
+                    operation.return_value = "deleted"
+                status, _ = self.request(path, "POST", body)
+                self.assertEqual(status, expected_status)
+                operation.assert_called_once()
+
+    def test_outbound_create_overview_and_delete_use_isolated_files(self):
+        status, payload = self.request("/api/outbound/create", "POST", {
+            "id": "edge-test",
+            "type": "socks5",
+            "addr": "127.0.0.1:1080",
+            "username": "alice",
+            "password": "secret",
+        })
+        self.assertEqual(status, 201, payload)
+        saved = self.outbounds / "edge-test.yaml"
+        self.assertTrue(saved.is_file())
+        self.assertEqual(yaml.safe_load(saved.read_text())["socks5"]["username"], "alice")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+
+        with mock.patch.object(WEB, "node_ids", return_value=[]):
+            status, overview = self.request("/api/overview")
+            self.assertEqual(status, 200)
+            self.assertEqual(overview["outbounds"], [{"id": "edge-test", "type": "socks5"}])
+            status, _ = self.request("/api/outbound/delete", "POST", {"id": "edge-test"})
+        self.assertEqual(status, 200)
+        self.assertFalse(saved.exists())
+
+    def test_outbound_delete_refuses_profiles_still_in_use(self):
+        profile = self.outbounds / "edge.yaml"
+        profile.write_text("name: edge\ntype: socks5\nsocks5:\n  addr: 127.0.0.1:1080\n", encoding="utf-8")
+        node = "node-a"
+        folder = self.nodes / node
+        folder.mkdir()
+        (folder / "config.yaml").write_text(
+            "listen: :30000-30100\noutbounds:\n- name: edge\n  type: socks5\n",
+            encoding="utf-8",
+        )
+        with mock.patch.object(WEB, "node_ids", return_value=[node]):
+            status, payload = self.request("/api/outbound/delete", "POST", {"id": "edge"})
+        self.assertEqual(status, 409)
+        self.assertIn("仍被节点", payload["error"])
+        self.assertTrue(profile.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
