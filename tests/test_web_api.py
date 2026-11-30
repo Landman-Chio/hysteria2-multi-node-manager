@@ -2,6 +2,9 @@ import base64
 import hashlib
 import http.client
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -52,6 +55,7 @@ class WebAPIIntegrationTests(unittest.TestCase):
             mock.patch.object(WEB, "OUTBOUND_DIR", self.outbounds),
             mock.patch.object(WEB, "BACKUP_DIR", self.backups),
             mock.patch.object(WEB, "LIB", ROOT / "v2/lib"),
+            mock.patch.object(WEB, "run", self._run),
         ]
         for patcher in self.patches:
             patcher.start()
@@ -63,6 +67,13 @@ class WebAPIIntegrationTests(unittest.TestCase):
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
         token = base64.b64encode(b"admin:test-password").decode("ascii")
         self.auth = "Basic " + token
+
+    @staticmethod
+    def _run(args, timeout=20):
+        command = list(args)
+        if command and command[0] == "python3":
+            command[0] = sys.executable
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
 
     def tearDown(self):
         self.server.shutdown()
@@ -155,7 +166,8 @@ class WebAPIIntegrationTests(unittest.TestCase):
         saved = self.outbounds / "edge-test.yaml"
         self.assertTrue(saved.is_file())
         self.assertEqual(yaml.safe_load(saved.read_text())["socks5"]["username"], "alice")
-        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        if os.name == "posix":
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
         with mock.patch.object(WEB, "node_ids", return_value=[]):
             status, overview = self.request("/api/overview")
