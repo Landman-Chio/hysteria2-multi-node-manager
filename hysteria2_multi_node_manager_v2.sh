@@ -41,7 +41,20 @@ install_manager(){
     ln -sfn "$legacy" /usr/local/bin/hy2-v1.5
   fi
   install -d -m 0755 "$V2_ROOT"
-  if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then cp -a "$SELF_DIR/v2/." "$V2_ROOT/"; fi
+  if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then
+    cp -a "$SELF_DIR/v2/." "$V2_ROOT/"
+  else
+    local raw_base="https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main"
+    local module
+    for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
+      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$V2_ROOT/lib/$module.new"
+      chmod 0644 "$V2_ROOT/lib/$module.new"; mv -f "$V2_ROOT/lib/$module.new" "$V2_ROOT/lib/$module"
+    done
+    for module in config.py node.py web.py certificates.py; do
+      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$V2_ROOT/lib/$module.new"
+      chmod 0644 "$V2_ROOT/lib/$module.new"; mv -f "$V2_ROOT/lib/$module.new" "$V2_ROOT/lib/$module"
+    done
+  fi
   install -m 0755 "$0" "$target"
   ln -sfn "$target" /usr/local/bin/hy2
   info "v2 管理器已安装；旧版入口保留为 hy2-manager-v1.5"
