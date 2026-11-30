@@ -89,7 +89,7 @@ class CertificateRenewalHookTests(unittest.TestCase):
         self.add_node("node-a", "edge-a", cert, "node.example.com")
         self.add_node("node-b", "edge-b", cert, "node.example.com")
         def runner(args, **kwargs):
-            if args[1] == "restart" and args[2] == "hysteria2-hop-n" + __import__("hashlib").sha256(b"edge-a").hexdigest()[:16]:
+            if args[1] == "restart" and args[2] == HOOK._node_service("edge-a"):
                 return subprocess.CompletedProcess(args, 1, "", "restart failed")
             return subprocess.CompletedProcess(args, 0, "active", "")
         result = HOOK.process_renewal(str(self.lineage), base=self.base, log_path=self.log,

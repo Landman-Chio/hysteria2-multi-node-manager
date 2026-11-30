@@ -120,7 +120,7 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, log_path=DEFAULT_LOG,
         os.chmod(log_path, 0o600)
     except OSError as exc:
         print("无法写入续期日志：" + str(exc), file=sys.stderr)
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=True))
     return result
 
 
