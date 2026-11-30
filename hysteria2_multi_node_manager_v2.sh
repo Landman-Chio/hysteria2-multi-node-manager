@@ -6,7 +6,7 @@ V2_ROOT="$SELF_DIR/v2"
 if [[ ! -d "$V2_ROOT/lib" ]]; then
   V2_ROOT="/usr/local/lib/hy2-manager-v2"
   install -d -m 0755 "$V2_ROOT/lib"
-  RAW_BASE="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/feature/v2.0.0-multi-node-manager"
+  RAW_BASE="https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main"
   for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
     curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
   done
@@ -30,7 +30,7 @@ install_manager(){
     local legacy_tmp
     legacy_tmp="$(mktemp)"
     if [[ -f "$source_path" ]]; then cp "$source_path" "$legacy_tmp"; else
-      curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"
+      curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"
     fi
     sed -i 's#MANAGER="/usr/local/sbin/hy2-manager"#MANAGER="/usr/local/sbin/hy2-manager-v1.5"#; s#COMMAND="/usr/local/bin/hy2"#COMMAND="/usr/local/bin/hy2-v1.5"#' "$legacy_tmp"
     install -m 0755 "$legacy_tmp" "$legacy"
@@ -225,7 +225,7 @@ legacy_menu(){
     legacy_tmp="$(mktemp)"
     if [[ -f "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh" ]]; then
       cp "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh" "$legacy_tmp"
-    elif ! curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"; then
+    elif ! curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"; then
       warn "无法下载 v1.5.0 兼容入口"; rm -f "$legacy_tmp"; return 1
     fi
     sed -i 's#MANAGER="/usr/local/sbin/hy2-manager"#MANAGER="/usr/local/sbin/hy2-manager-v1.5"#; s#COMMAND="/usr/local/bin/hy2"#COMMAND="/usr/local/bin/hy2-v1.5"#' "$legacy_tmp"
