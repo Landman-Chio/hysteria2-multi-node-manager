@@ -3,6 +3,8 @@
 import datetime
 import shutil
 import subprocess
+import socket
+import re
 from pathlib import Path
 
 
@@ -92,3 +94,80 @@ def inspect_certificate_pair(cert_path, key_path, domain, metadata_only=False):
         "days_left": max(0, (not_after - now).days),
         "domain": domain,
     }
+
+
+
+def validate_acme_inputs(domain, email):
+    """Normalize and validate an HTTP-01 certificate request."""
+    if not isinstance(domain, str) or not isinstance(email, str):
+        raise ValueError("域名和邮箱必须是文本")
+    domain = domain.strip().rstrip(".").lower()
+    email = email.strip()
+    try:
+        ascii_domain = domain.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError("域名格式无效") from exc
+    if len(ascii_domain) > 253 or not re.fullmatch(
+        r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}",
+        ascii_domain,
+    ):
+        raise ValueError("域名格式无效；请输入完整主机名，例如 node.example.com")
+    if len(email) > 254 or not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+        raise ValueError("联系邮箱格式无效")
+    return ascii_domain, email
+
+
+def acme_preflight(domain, email, *, check_port=True, resolver=None, socket_factory=None):
+    """Check DNS and local TCP/80 availability without changing host services."""
+    domain, email = validate_acme_inputs(domain, email)
+    resolver = resolver or socket.getaddrinfo
+    try:
+        answers = resolver(domain, 80, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise RuntimeError("域名 DNS 解析失败；请先添加 A/AAAA 记录并等待生效：" + str(exc)) from exc
+    addresses = sorted({item[4][0] for item in answers if item and item[4]})
+    if not addresses:
+        raise RuntimeError("域名没有可用的 A/AAAA 解析记录")
+    if check_port:
+        factory = socket_factory or socket.socket
+        probe = factory(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("0.0.0.0", 80))
+        except OSError as exc:
+            raise RuntimeError("本机 TCP 80 端口不可用或已被占用；未停止任何现有服务。请释放 80 端口后重试，或等待 Webroot/DNS-01 支持") from exc
+        finally:
+            probe.close()
+    return {"domain": domain, "email": email, "addresses": addresses,
+            "http01_ready_local": bool(check_port),
+            "warning": "本机预检无法证明公网 TCP 80 可达；请确认域名解析到本 VPS，且云安全组/防火墙放行 TCP 80。"}
+
+
+def issue_acme_certificate(domain, email, *, certbot=None, runner=None,
+                           preflight=None, timeout=300):
+    """Issue/renew a Let's Encrypt certificate using Certbot standalone HTTP-01."""
+    domain, email = validate_acme_inputs(domain, email)
+    certbot = certbot or shutil.which("certbot")
+    if not certbot:
+        raise RuntimeError("未找到 Certbot。请先在 VPS 安装 certbot（Debian/Ubuntu：apt install certbot）")
+    (preflight or acme_preflight)(domain, email)
+    runner = runner or subprocess.run
+    command = [
+        certbot, "certonly", "--standalone", "--preferred-challenges", "http",
+        "--non-interactive", "--agree-tos", "--keep-until-expiring",
+        "--email", email, "--cert-name", domain, "-d", domain,
+    ]
+    try:
+        result = runner(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Certbot 执行失败或超时：" + str(exc)) from exc
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "未知错误").strip()
+        raise RuntimeError("Let's Encrypt 证书申请失败：" + detail[-1200:])
+    live = Path("/etc/letsencrypt/live") / domain
+    cert_path, key_path = live / "fullchain.pem", live / "privkey.pem"
+    if not cert_path.is_file() or not key_path.is_file():
+        raise RuntimeError("Certbot 返回成功，但未找到预期证书文件：" + str(live))
+    inspect_certificate_pair(str(cert_path), str(key_path), domain)
+    return {"domain": domain, "cert": str(cert_path), "key": str(key_path),
+            "message": "证书已签发并通过域名、有效期和公私钥匹配验证"}
