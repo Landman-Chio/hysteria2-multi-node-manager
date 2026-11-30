@@ -262,5 +262,40 @@ class WebAPIIntegrationTests(unittest.TestCase):
         self.assertEqual([status for status, _ in results], [200] * len(node_names))
         self.assertCountEqual(observed, [(node, "restart") for node in node_names])
 
+    def test_certificate_inventory_api_reports_node_status_without_key_material(self):
+        config = self.root / "node-config.yaml"
+        config.write_text(
+            yaml.safe_dump({"tls": {"cert": "/etc/ssl/fullchain.pem", "key": "/secret/privkey.pem"}}),
+            encoding="utf-8",
+        )
+        metadata = {
+            "status": "valid", "subject": "CN=edge.example.test",
+            "issuer": "CN=Test CA", "not_before": "Nov 01 00:00:00 2026 GMT",
+            "not_after": "Dec 31 00:00:00 2026 GMT", "days_left": 31,
+            "domain": "edge.example.test",
+        }
+        with mock.patch.object(WEB, "node_ids", return_value=["edge-a"]), \
+             mock.patch.object(WEB, "node_config", return_value=config), \
+             mock.patch.object(WEB, "node_metadata", return_value={"domain": "edge.example.test"}), \
+             mock.patch.object(WEB, "inspect_certificate_pair", return_value=metadata) as inspect:
+            status, payload = self.request("/api/certificates")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["counts"]["valid"], 1)
+        self.assertEqual(payload["certificates"][0]["status"], "valid")
+        self.assertEqual(payload["certificates"][0]["domain"], "edge.example.test")
+        self.assertNotIn("key", payload["certificates"][0])
+        inspect.assert_called_once_with("/etc/ssl/fullchain.pem", "/secret/privkey.pem", "edge.example.test")
+
+    def test_certificate_inventory_marks_unconfigured_tls(self):
+        config = self.root / "node-config.yaml"
+        config.write_text("tls: {}\n", encoding="utf-8")
+        with mock.patch.object(WEB, "node_ids", return_value=["edge-empty"]), \
+             mock.patch.object(WEB, "node_config", return_value=config):
+            status, payload = self.request("/api/certificates")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["counts"]["missing"], 1)
+        self.assertEqual(payload["certificates"][0]["status"], "missing")
+
+
 if __name__ == "__main__":
     unittest.main()

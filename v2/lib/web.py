@@ -52,12 +52,13 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 <div class="field" id="devField" style="display:none"><label>绑定网卡（可空）</label><input name="bind_device" placeholder="eth0"></div>
 <div class="field full"><button type="submit">保存出口配置</button></div></div></form>
 <div style="overflow:auto;margin-top:16px"><table><thead><tr><th>出口 ID</th><th>类型</th><th>操作</th></tr></thead><tbody id="outboundsList"></tbody></table></div></section>
-<section class="panel"><h2>服务日志</h2><pre id="logs">选择节点操作中的“日志”查看最近日志。</pre></section><section class="panel"><h2>面板访问</h2><div class="hint" id="access">读取配置中…</div></section></main>
+<section class="panel"><h2>证书管理</h2><div class="notice">集中检查所有节点 TLS 证书。此处仅展示证书状态和路径，不读取或展示私钥内容，也不会自动修改证书或重启服务。</div><div class="cards" style="grid-template-columns:repeat(4,1fr)"><div class="card"><div class="muted">有效</div><div class="metric" id="certValid">—</div></div><div class="card"><div class="muted">30 天内到期</div><div class="metric" id="certExpiring">—</div></div><div class="card"><div class="muted">已过期/异常</div><div class="metric" id="certInvalid">—</div></div><div class="card"><div class="muted">未配置</div><div class="metric" id="certMissing">—</div></div></div><div style="overflow:auto"><table><thead><tr><th>节点</th><th>域名</th><th>证书状态</th><th>颁发者</th><th>到期时间</th><th>剩余天数</th><th>证书路径</th></tr></thead><tbody id="certificates"><tr><td colspan="7" class="empty">正在加载…</td></tr></tbody></table></div></section><section class="panel"><h2>服务日志</h2><pre id="logs">选择节点操作中的“日志”查看最近日志。</pre></section><section class="panel"><h2>面板访问</h2><div class="hint" id="access">读取配置中…</div></section></main>
 <script>
 async function api(path,method,body){let r=await fetch(path,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||('HTTP '+r.status));return d}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showOutFields(){let t=document.querySelector('#outType').value;for(let id of ['addrField','userField','passField','urlField','v4Field','v6Field','devField'])document.getElementById(id).style.display='none';if(t==='socks5'){for(let id of ['addrField','userField','passField'])document.getElementById(id).style.display='block'}else if(t==='http'){for(let id of ['urlField'])document.getElementById(id).style.display='block'}else{for(let id of ['v4Field','v6Field','devField'])document.getElementById(id).style.display='block'}}
-async function load(){try{let d=await api('/api/overview');document.querySelector('#total').textContent=d.nodes.length;document.querySelector('#running').textContent=d.nodes.filter(x=>x.active).length;document.querySelector('#stopped').textContent=d.nodes.filter(x=>!x.active).length;document.querySelector('#outbounds').textContent=d.outbounds.length;let sel=document.querySelector('#nodeOutbound');sel.innerHTML='<option value="">Direct（本机出口）</option>'+d.outbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.id)+' · '+esc(x.type)+'</option>').join('');document.querySelector('#nodes').innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td class="muted">'+esc(n.service)+'</td><td>'+esc(n.listen||'—')+'</td><td>'+esc(n.outbound||'Direct')+'</td><td><span class="pill '+(n.active?'':'off')+'">'+(n.active?'运行中':'已停止')+'</span></td><td><div class="actions"><button onclick="act(this.dataset.id,\'restart\')" data-id="'+esc(n.id)+'">重启</button><button class="secondary" onclick="act(this.dataset.id,\'start\')" data-id="'+esc(n.id)+'">启动</button><button class="danger" onclick="act(this.dataset.id,\'stop\')" data-id="'+esc(n.id)+'">停止</button><button class="secondary" onclick="logs(this.dataset.id)" data-id="'+esc(n.id)+'">日志</button><button class="secondary" onclick="assign(this.dataset.id)" data-id="'+esc(n.id)+'">分配出口</button><button class="secondary" onclick="editNode(this.dataset.id)" data-id="'+esc(n.id)+'">编辑</button><button class="danger" onclick="removeNode(this.dataset.id)" data-id="'+esc(n.id)+'">删除</button></div></td></tr>').join('')||'<tr><td colspan="6" class="empty">暂无节点</td></tr>';document.querySelector('#outboundsList').innerHTML=d.outbounds.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+esc(x.type)+'</td><td><button class="danger" onclick="removeOutbound(this.dataset.id)" data-id="'+esc(x.id)+'">删除</button></td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无出口</td></tr>';document.querySelector('#access').textContent='监听地址：'+d.web.host+':'+d.web.port+'；建议保持 127.0.0.1 并通过 SSH 隧道访问。'}catch(e){document.querySelector('#nodes').innerHTML='<tr><td colspan="6" class="empty">'+esc(e.message)+'</td></tr>'}}
+async function load(){try{let d=await api('/api/overview');let certData=await api('/api/certificates');renderCertificates(certData);document.querySelector('#total').textContent=d.nodes.length;document.querySelector('#running').textContent=d.nodes.filter(x=>x.active).length;document.querySelector('#stopped').textContent=d.nodes.filter(x=>!x.active).length;document.querySelector('#outbounds').textContent=d.outbounds.length;let sel=document.querySelector('#nodeOutbound');sel.innerHTML='<option value="">Direct（本机出口）</option>'+d.outbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.id)+' · '+esc(x.type)+'</option>').join('');document.querySelector('#nodes').innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td class="muted">'+esc(n.service)+'</td><td>'+esc(n.listen||'—')+'</td><td>'+esc(n.outbound||'Direct')+'</td><td><span class="pill '+(n.active?'':'off')+'">'+(n.active?'运行中':'已停止')+'</span></td><td><div class="actions"><button onclick="act(this.dataset.id,\'restart\')" data-id="'+esc(n.id)+'">重启</button><button class="secondary" onclick="act(this.dataset.id,\'start\')" data-id="'+esc(n.id)+'">启动</button><button class="danger" onclick="act(this.dataset.id,\'stop\')" data-id="'+esc(n.id)+'">停止</button><button class="secondary" onclick="logs(this.dataset.id)" data-id="'+esc(n.id)+'">日志</button><button class="secondary" onclick="assign(this.dataset.id)" data-id="'+esc(n.id)+'">分配出口</button><button class="secondary" onclick="editNode(this.dataset.id)" data-id="'+esc(n.id)+'">编辑</button><button class="danger" onclick="removeNode(this.dataset.id)" data-id="'+esc(n.id)+'">删除</button></div></td></tr>').join('')||'<tr><td colspan="6" class="empty">暂无节点</td></tr>';document.querySelector('#outboundsList').innerHTML=d.outbounds.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+esc(x.type)+'</td><td><button class="danger" onclick="removeOutbound(this.dataset.id)" data-id="'+esc(x.id)+'">删除</button></td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无出口</td></tr>';document.querySelector('#access').textContent='监听地址：'+d.web.host+':'+d.web.port+'；建议保持 127.0.0.1 并通过 SSH 隧道访问。'}catch(e){document.querySelector('#nodes').innerHTML='<tr><td colspan="6" class="empty">'+esc(e.message)+'</td></tr>'}}
+function renderCertificates(d){let c=d.counts||{};document.querySelector('#certValid').textContent=c.valid||0;document.querySelector('#certExpiring').textContent=c.expiring||0;document.querySelector('#certInvalid').textContent=(c.expired||0)+(c.invalid||0)+(c.unknown||0);document.querySelector('#certMissing').textContent=c.missing||0;let labels={valid:'有效',expiring:'即将到期',expired:'已过期',invalid:'验证失败',missing:'未配置',unknown:'无法判断'};document.querySelector('#certificates').innerHTML=(d.certificates||[]).map(x=>'<tr><td><b>'+esc(x.node)+'</b></td><td>'+esc(x.domain||'—')+'</td><td><span class="pill '+(x.status==='valid'?'': 'off')+'">'+esc(labels[x.status]||x.status)+'</span><div class="hint">'+esc(x.message||'')+'</div></td><td>'+esc(x.issuer||'—')+'</td><td>'+esc(x.not_after||'—')+'</td><td>'+esc(x.days_left==null?'—':x.days_left)+'</td><td class="hint">'+esc(x.cert||'—')+'</td></tr>').join('')||'<tr><td colspan="7" class="empty">暂无节点</td></tr>'}
 async function act(id,action){try{await api('/api/node/action','POST',{id:id,action:action});await load()}catch(e){alert(e.message)}}
 async function logs(id){try{let d=await api('/api/node/logs?id='+encodeURIComponent(id));document.querySelector('#logs').textContent=d.logs}catch(e){alert(e.message)}}
 async function editNode(id){let auth=prompt('新的节点认证密码（至少 16 位；留空不变）：','');if(auth===null)return;let obfs=prompt('新的 Salamander 密码；留空不变，输入 NONE 关闭：','');if(obfs===null)return;let cert=prompt('新的 fullchain.pem 路径；留空不变：','');if(cert===null)return;let key=prompt('新的 privkey.pem 路径；留空不变：','');if(key===null)return;try{let d=await api('/api/node/update','POST',{id:id,auth:auth,obfs:obfs,cert:cert,key:key});alert(d.message+(d.share_uri?'\\n分享链接：\\n'+d.share_uri:''));await load()}catch(e){alert(e.message)}}
@@ -125,6 +126,43 @@ def list_outbounds():
                 result.append({"id":f.stem,"type":d.get("type","unknown")})
             except Exception: result.append({"id":f.stem,"type":"invalid"})
     return result
+def certificate_inventory():
+    """Collect per-node TLS certificate health without exposing key material."""
+    result=[]
+    for node in node_ids():
+        item={"node":node,"status":"missing","domain":"","cert":"","issuer":"","subject":"",
+              "not_before":"","not_after":"","days_left":None,"message":"未配置证书"}
+        try:
+            doc=yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}
+            tls=doc.get("tls") or {}
+            cert=str(tls.get("cert") or "")
+            key=str(tls.get("key") or "")
+            item["cert"]=cert
+            if not cert or not key:
+                result.append(item)
+                continue
+            if node=="main":
+                domain=str(tls.get("sni") or tls.get("server_name") or doc.get("server_name") or "")
+            else:
+                domain=str(node_metadata(node).get("domain") or "")
+            item["domain"]=domain
+            if not domain:
+                item.update(status="unknown",message="缺少节点域名，无法验证证书")
+                result.append(item)
+                continue
+            meta=inspect_certificate_pair(cert,key,domain)
+            status="expiring" if meta["days_left"]<=30 else "valid"
+            item.update(meta)
+            item["status"]=status
+            item["message"]="即将到期" if status=="expiring" else "有效"
+        except Exception as exc:
+            message=str(exc)
+            status="expired" if "已过期" in message else "invalid"
+            item.update(status=status,message=message)
+        result.append(item)
+    return result
+
+
 def valid_outbound_id(value):
     return isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}",value) is not None
 
@@ -411,6 +449,11 @@ class Handler(BaseHTTPRequestHandler):
             parsed=urlparse(self.path)
             if parsed.path=="/":
                 raw=HTML.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Security-Policy","default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");self.send_header("X-Frame-Options","DENY");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw);return
+            if parsed.path=="/api/certificates":
+                certificates=certificate_inventory()
+                counts={key:sum(1 for item in certificates if item["status"]==key)
+                        for key in ("valid","expiring","expired","invalid","missing","unknown")}
+                return self.send_json(200,{"certificates":certificates,"counts":counts})
             if parsed.path=="/api/overview":
                 nodes=[]
                 for node in node_ids():
