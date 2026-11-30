@@ -10,7 +10,7 @@ if [[ ! -d "$V2_ROOT/lib" ]]; then
   for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
     curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
   done
-  for helper in config.py node.py; do
+  for helper in config.py node.py web.py; do
     curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
   done
   chmod 0644 "$V2_ROOT/lib/"*
@@ -270,4 +270,103 @@ menu(){
     *) die "无效选项" ;;
   esac
 }
-menu
+
+web_install(){
+  need_root; ensure_layout
+  local user pass pass2 salt hash
+  if [[ -s "$STATE_DIR/web.json" ]]; then warn "Web 面板已初始化；如需修改请运行 hy2 web config"; return 0; fi
+  read -r -p "设置面板管理员用户名 [admin]: " user; user="\${user:-admin}"
+  [[ "$user" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "用户名格式无效"
+  read -r -s -p "设置管理员密码（至少 12 位）: " pass; echo
+  (( \${#pass} >= 12 )) || die "密码至少 12 位"
+  read -r -s -p "再次输入密码: " pass2; echo
+  [[ "$pass" == "$pass2" ]] || die "两次密码不一致"
+  salt="$(openssl rand -hex 16)"
+  hash="$(python3 -c 'import hashlib,sys; print(hashlib.pbkdf2_hmac("sha256",sys.argv[1].encode(),bytes.fromhex(sys.argv[2]),310000).hex())' "$pass" "$salt")"
+  python3 - "$STATE_DIR/web.json" "$user" "$salt" "$hash" <<'PY'
+import json,sys,os
+p,u,s,h=sys.argv[1:]
+with open(p,"w") as f: json.dump({"username":u,"password_salt":s,"password_hash":h,"host":"127.0.0.1","port":8765,"cert":"","key":""},f)
+os.chmod(p,0o600)
+PY
+  install -d -m 0755 /usr/local/lib/hy2-manager-v2/lib
+  [[ -f "$V2_ROOT/lib/web.py" ]] || curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/v2/lib/web.py" -o "$V2_ROOT/lib/web.py"
+  install -m 0644 "$V2_ROOT/lib/web.py" /usr/local/lib/hy2-manager-v2/lib/web.py
+  cat > /etc/systemd/system/hy2-manager-web.service <<'EOF'
+[Unit]
+Description=HY2 Manager Web Panel
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /usr/local/lib/hy2-manager-v2/lib/web.py --serve
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/hysteria2-hop /var/log
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 /etc/systemd/system/hy2-manager-web.service
+  systemctl daemon-reload; systemctl enable --now hy2-manager-web.service
+  info "Web 面板已安装并启动，默认仅监听 127.0.0.1:8765"
+  echo "SSH 隧道示例：ssh -L 8765:127.0.0.1:8765 root@你的VPS"
+  echo "浏览器访问：http://127.0.0.1:8765"
+}
+web_config(){
+  need_root
+  [[ -s "$STATE_DIR/web.json" ]] || { web_install; return; }
+  local mode host port cert key
+  echo "1) 本机安全模式（127.0.0.1）  2) 指定地址/公网模式（必须 HTTPS）"
+  read -r -p "选择 [1-2]: " mode
+  read -r -p "面板端口 [8765]: " port; port="\${port:-8765}"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1024 && port <= 65535 )) || die "端口无效"
+  cert=""; key=""
+  if [[ "$mode" == 1 ]]; then host="127.0.0.1"
+  elif [[ "$mode" == 2 ]]; then
+    read -r -p "监听 IP（0.0.0.0 表示所有网卡）: " host
+    [[ -n "$host" && "$host" != "127.0.0.1" ]] || die "公网模式需填写非回环监听地址"
+    read -r -p "TLS 证书 fullchain.pem 路径: " cert
+    read -r -p "TLS 私钥 privkey.pem 路径: " key
+    [[ -f "$cert" && -f "$key" && "$cert" == /* && "$key" == /* ]] || die "证书或私钥路径无效"
+  else die "选项无效"; fi
+  python3 - "$STATE_DIR/web.json" "$host" "$port" "$cert" "$key" <<'PY'
+import json,sys,os
+p,h,port,c,k=sys.argv[1:]
+d=json.load(open(p)); d.update(host=h,port=int(port),cert=c,key=k)
+with open(p+".tmp","w") as f: json.dump(d,f)
+os.chmod(p+".tmp",0o600); os.replace(p+".tmp",p)
+PY
+  systemctl restart hy2-manager-web.service
+  info "面板访问配置已更新；请按需自行配置云安全组/UFW。"
+  echo "访问地址：https://你的域名或IP:$port"
+}
+web_menu(){
+  need_root
+  case "\${1:-}" in
+    install) web_install ;;
+    config) web_config ;;
+    status) systemctl --no-pager --full status hy2-manager-web.service || true ;;
+    stop) systemctl disable --now hy2-manager-web.service ;;
+    restart) systemctl restart hy2-manager-web.service ;;
+    logs) journalctl -u hy2-manager-web.service -n 100 --no-pager ;;
+    ""|start) if [[ ! -s "$STATE_DIR/web.json" ]]; then web_install; else systemctl enable --now hy2-manager-web.service; info "面板已启动"; fi ;;
+    *) echo "用法：hy2 web [install|start|status|restart|stop|logs|config]" ;;
+  esac
+}
+dispatch(){
+  case "\${1:-}" in
+    web) shift; web_menu "\${1:-}" ;;
+    status) show_nodes ;;
+    restart) systemctl restart hysteria2-hop 2>/dev/null || true; while IFS= read -r id; do [[ -n "$id" && "$id" != main ]] && systemctl restart "$(node_service "$id")"; done < <(list_nodes); info "已发送节点重启命令" ;;
+    update) update_core ;;
+    "") menu ;;
+    *) echo "用法：hy2 [web|status|restart|update]"; menu ;;
+  esac
+}
+
+dispatch "$@"

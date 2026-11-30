@@ -1,13 +1,9 @@
-name: v2 manager checks
-
+name: manager checks
 on:
   push:
-    branches:
-      - feature/v2.0.0-multi-node-manager
+    branches: [main]
   pull_request:
-    branches:
-      - main
-
+    branches: [main]
 jobs:
   syntax-and-config-tests:
     runs-on: ubuntu-latest
