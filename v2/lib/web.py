@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HY2 Manager authenticated web control plane."""
-import argparse, base64, contextlib, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time, shlex, urllib.parse
+import argparse, base64, contextlib, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time, shlex, urllib.parse, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -272,32 +272,38 @@ def _update_node_unlocked(data):
         raise
     return {"message":"节点参数已更新；客户端配置和分享链接已重新生成。旧配置备份："+str(dest),"share_uri":uri}
 
+_NODE_LIFECYCLE_THREAD_LOCK = threading.RLock()
+
+
 @contextlib.contextmanager
 def node_lifecycle_lock():
     """Serialize node lifecycle mutations across threads and processes."""
-    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock_path = STATE / "node-create.lock"
-    lock_path.touch(exist_ok=True)
-    with lock_path.open("r+b") as lock_file:
-        if os.name == "nt":
-            import msvcrt
-            if lock_file.seek(0, os.SEEK_END) == 0:
-                lock_file.write(bytes(1))
-                lock_file.flush()
-            lock_file.seek(0)
-            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
+    # Windows can briefly deny a second thread opening a just-created lock file.
+    # Serialize local threads before opening it; the OS lock still coordinates processes.
+    with _NODE_LIFECYCLE_THREAD_LOCK:
+        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock_path = STATE / "node-create.lock"
+        lock_path.touch(exist_ok=True)
+        with lock_path.open("r+b") as lock_file:
+            if os.name == "nt":
+                import msvcrt
+                if lock_file.seek(0, os.SEEK_END) == 0:
+                    lock_file.write(bytes(1))
+                    lock_file.flush()
                 lock_file.seek(0)
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _create_node_unlocked(data):
