@@ -441,7 +441,9 @@ def create_and_deploy_certificate(node, domain, email):
         configured_domain = (tls.get("sni") or tls.get("server_name") or
                              (node_metadata(node).get("domain") if node != "main" else
                               original.get("server_name")) or "")
-        if not configured_domain:\n            raise ValueError("无法从该节点配置读取域名/SNI；请先补全节点域名后再申请证书")\n        if str(configured_domain).lower().rstrip(".") != domain:
+        if not configured_domain:
+            raise ValueError("无法从该节点配置读取域名/SNI；请先补全节点域名后再申请证书")
+        if str(configured_domain).lower().rstrip(".") != domain:
             raise ValueError("申请域名与节点当前 SNI/域名不一致；请先修改节点域名，避免证书和客户端配置不匹配")
         issued = issue_acme_certificate(domain, email)
         backup_dir = BACKUP_DIR / ("acme-" + node_slug(node) + "-" +
