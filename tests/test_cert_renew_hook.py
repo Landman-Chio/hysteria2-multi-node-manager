@@ -1,12 +1,14 @@
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "v2/lib"))
 SPEC = importlib.util.spec_from_file_location("hy2_cert_renew_hook", ROOT / "v2/lib/cert_renew_hook.py")
 HOOK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOOK)
