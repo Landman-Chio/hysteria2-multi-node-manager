@@ -60,7 +60,8 @@ class ConfigHelperTests(unittest.TestCase):
             doc = yaml.safe_load(cfg.read_text())
             self.assertEqual(doc["outbounds"][0]["type"], "direct")
             self.assertIn("proxy", [x["name"] for x in doc["outbounds"]])
-            self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
+            if os.name == "posix":
+                self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
 
     def test_acl_rule_file_and_config_reference(self):
         with tempfile.TemporaryDirectory() as tmp:

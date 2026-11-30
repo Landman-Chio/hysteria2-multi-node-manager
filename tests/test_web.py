@@ -2,6 +2,7 @@ import importlib.util
 import subprocess
 import unittest
 import tempfile
+import shutil
 from pathlib import Path
 import yaml
 
@@ -61,6 +62,7 @@ class WebPanelValidationTests(unittest.TestCase):
         finally:
             WEB.NODE_DIR = old_dir
 
+    @unittest.skipUnless(shutil.which("bash"), "Bash is not installed on this platform")
     def test_common_shell_id_mapping_matches_web_mapping(self):
         command = """source "$1"; valid_id "main" && valid_id "香港/节点-01" && test "$(node_slug "香港/节点-01")" = "{}" && test "$(node_service "香港/节点-01")" = "{}" """.format(WEB.node_slug("香港/节点-01"), WEB.node_service("香港/节点-01"))
         subprocess.run(["bash", "-c", command, "test", str(ROOT / "v2/lib/common.sh")], check=True)
