@@ -425,7 +425,8 @@ web_menu(){
     status) systemctl --no-pager --full status hy2-manager-web.service || true ;;
     stop) systemctl disable --now hy2-manager-web.service ;;
     restart) systemctl restart hy2-manager-web.service ;;
-    logs) journalctl -u hy2-manager-web.service -n 100 --no-pager ;;\n    renewal) install_cert_renewal ;;
+    logs) journalctl -u hy2-manager-web.service -n 100 --no-pager ;;
+    renewal) install_cert_renewal ;;
     ""|start) if [[ ! -s "$STATE_DIR/web.json" ]]; then web_install; else systemctl enable --now hy2-manager-web.service; info "面板已启动"; fi ;;
     *) echo "用法：hy2 web [install|start|status|restart|stop|logs|config|renewal]" ;;
   esac

@@ -537,7 +537,9 @@ class Handler(BaseHTTPRequestHandler):
             parsed=urlparse(self.path)
             if parsed.path=="/":
                 raw=HTML.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Security-Policy","default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");self.send_header("X-Frame-Options","DENY");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw);return
-            if parsed.path=="/api/certificates/renewal":\n                return self.send_json(200,certificate_renewal_status())\n            if parsed.path=="/api/certificates":
+            if parsed.path=="/api/certificates/renewal":
+                return self.send_json(200,certificate_renewal_status())
+            if parsed.path=="/api/certificates":
                 certificates=certificate_inventory()
                 counts={key:sum(1 for item in certificates if item["status"]==key)
                         for key in ("valid","expiring","expired","invalid","missing","unknown")}
