@@ -291,10 +291,60 @@ menu(){
   esac
 }
 
-web_install(){
+
+install_cert_renewal(){
+  need_root
+  local install_root="/usr/local/lib/hy2-manager-v2/lib" certbot_bin
+  certbot_bin="$(command -v certbot || true)"
+  [[ -n "$certbot_bin" ]] || { warn "未检测到 Certbot；安装 certbot 后运行 hy2 web renewal 启用自动续期。"; return 0; }
+  install -d -m 0755 "$install_root" /etc/letsencrypt/renewal-hooks/deploy /var/log
+  if [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]]; then
+    install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" "$install_root/cert_renew_hook.py"
+  else
+    curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/v2/lib/cert_renew_hook.py" -o "$install_root/cert_renew_hook.py"
+    chmod 0644 "$install_root/cert_renew_hook.py"
+  fi
+  if [[ -f "$V2_ROOT/lib/certificates.py" ]]; then
+    install -m 0644 "$V2_ROOT/lib/certificates.py" "$install_root/certificates.py"
+  fi
+  cat > /etc/letsencrypt/renewal-hooks/deploy/50-hy2-manager <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py
+EOF
+  chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/50-hy2-manager
+  if systemctl list-unit-files certbot.timer --no-legend 2>/dev/null | grep -q 'certbot.timer'; then
+    systemctl enable --now certbot.timer
+    info "已启用 Certbot 官方定时续期器"
+  else
+    cat > /etc/systemd/system/hy2-certbot-renew.service <<EOF
+[Unit]
+Description=Renew Let's Encrypt certificates managed by Certbot
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=$certbot_bin renew --quiet
+EOF
+    cat > /etc/systemd/system/hy2-certbot-renew.timer <<'EOF'
+[Unit]
+Description=Twice-daily Certbot renewal check
+[Timer]
+OnCalendar=*-*-* 03,15:00:00
+RandomizedDelaySec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+    chmod 0644 /etc/systemd/system/hy2-certbot-renew.service /etc/systemd/system/hy2-certbot-renew.timer
+    systemctl daemon-reload
+    systemctl enable --now hy2-certbot-renew.timer
+    info "已启用 HY2 Certbot 定时续期器（每日两次检查）"
+  fi
+  info "证书续期部署钩子已安装；日志：/var/log/hy2-manager-cert-renew.log"
+}
+\nweb_install(){
   need_root; ensure_layout
   local user pass pass2 salt hash
-  if [[ -s "$STATE_DIR/web.json" ]]; then warn "Web 面板已初始化；如需修改请运行 hy2 web config"; return 0; fi
+  if [[ -s "$STATE_DIR/web.json" ]]; then install_cert_renewal; warn "Web 面板已初始化；如需修改请运行 hy2 web config"; return 0; fi
   read -r -p "设置面板管理员用户名 [admin]: " user; user="${user:-admin}"
   [[ "$user" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "用户名格式无效"
   read -r -s -p "设置管理员密码（至少 12 位）: " pass; echo
@@ -312,7 +362,7 @@ PY
   install -d -m 0755 /usr/local/lib/hy2-manager-v2/lib
   [[ -f "$V2_ROOT/lib/web.py" ]] || curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/v2/lib/web.py" -o "$V2_ROOT/lib/web.py"
   install -m 0644 "$V2_ROOT/lib/web.py" /usr/local/lib/hy2-manager-v2/lib/web.py
-  install -m 0644 "$V2_ROOT/lib/certificates.py" /usr/local/lib/hy2-manager-v2/lib/certificates.py
+  install -m 0644 "$V2_ROOT/lib/certificates.py" /usr/local/lib/hy2-manager-v2/lib/certificates.py\n  [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]] && install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py || true
   install -d -m 0755 /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
   cat > /etc/systemd/system/hy2-manager-web.service <<'EOF'
 [Unit]
@@ -334,7 +384,7 @@ ReadWritePaths=/etc/hysteria2-hop /etc/systemd/system /etc/letsencrypt /var/lib/
 WantedBy=multi-user.target
 EOF
   chmod 0644 /etc/systemd/system/hy2-manager-web.service
-  systemctl daemon-reload; systemctl enable --now hy2-manager-web.service
+  systemctl daemon-reload; systemctl enable --now hy2-manager-web.service\n  install_cert_renewal
   info "Web 面板已安装并启动，默认仅监听 127.0.0.1:8765"
   echo "SSH 隧道示例：ssh -L 8765:127.0.0.1:8765 root@你的VPS"
   echo "浏览器访问：http://127.0.0.1:8765"
@@ -375,9 +425,9 @@ web_menu(){
     status) systemctl --no-pager --full status hy2-manager-web.service || true ;;
     stop) systemctl disable --now hy2-manager-web.service ;;
     restart) systemctl restart hy2-manager-web.service ;;
-    logs) journalctl -u hy2-manager-web.service -n 100 --no-pager ;;
+    logs) journalctl -u hy2-manager-web.service -n 100 --no-pager ;;\n    renewal) install_cert_renewal ;;
     ""|start) if [[ ! -s "$STATE_DIR/web.json" ]]; then web_install; else systemctl enable --now hy2-manager-web.service; info "面板已启动"; fi ;;
-    *) echo "用法：hy2 web [install|start|status|restart|stop|logs|config]" ;;
+    *) echo "用法：hy2 web [install|start|status|restart|stop|logs|config|renewal]" ;;
   esac
 }
 dispatch(){
