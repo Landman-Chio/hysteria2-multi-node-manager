@@ -97,7 +97,8 @@ class CertificateValidationTests(unittest.TestCase):
             command = calls[0][0]
             self.assertIn("dns-cloudflare", command)
             credentials = Path(command[command.index("--dns-cloudflare-credentials") + 1])
-            self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
+            if os.name == "posix":
+                self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
             self.assertIn("dns_cloudflare_api_token = " + "A"*40, credentials.read_text())
             self.assertNotIn("A"*40, str(result))
 
