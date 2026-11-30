@@ -171,3 +171,58 @@ def issue_acme_certificate(domain, email, *, certbot=None, runner=None,
     inspect_certificate_pair(str(cert_path), str(key_path), domain)
     return {"domain": domain, "cert": str(cert_path), "key": str(key_path),
             "message": "证书已签发并通过域名、有效期和公私钥匹配验证"}
+
+
+
+def issue_acme_certificate_dns01(domain, email, api_token, *, certbot=None,
+                                 runner=None, credentials_dir=Path("/etc/letsencrypt/hy2-cloudflare"),
+                                 timeout=300, propagation_seconds=30):
+    """Issue Cloudflare DNS-01 and persist credentials for unattended renewal."""
+    import os
+    import tempfile
+    domain, email = validate_acme_inputs(domain, email)
+    if not isinstance(api_token, str) or not re.fullmatch(r"[A-Za-z0-9_=-]{20,256}", api_token.strip()):
+        raise ValueError("Cloudflare API Token 格式无效；请粘贴完整 Token，且不要包含空格")
+    api_token = api_token.strip()
+    if not isinstance(propagation_seconds, int) or not 10 <= propagation_seconds <= 300:
+        raise ValueError("DNS 传播等待时间必须为 10-300 秒")
+    certbot = certbot or shutil.which("certbot")
+    if not certbot:
+        raise RuntimeError("未找到 Certbot。请先安装 certbot 和 python3-certbot-dns-cloudflare")
+    runner = runner or subprocess.run
+    credentials_dir = Path(credentials_dir)
+    credentials_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(credentials_dir, 0o700)
+    credentials = credentials_dir / (domain + ".ini")
+    fd, temporary = tempfile.mkstemp(prefix=".cloudflare-", dir=str(credentials_dir))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("dns_cloudflare_api_token = " + api_token + "\n")
+        os.replace(temporary, credentials)
+        os.chmod(credentials, 0o600)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    command = [certbot, "certonly", "--authenticator", "dns-cloudflare",
+        "--dns-cloudflare-credentials", str(credentials),
+        "--dns-cloudflare-propagation-seconds", str(propagation_seconds),
+        "--non-interactive", "--agree-tos", "--keep-until-expiring",
+        "--email", email, "--cert-name", domain, "-d", domain]
+    try:
+        result = runner(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Certbot DNS-01 执行失败或超时：" + str(exc).replace(api_token, "[已隐藏]")) from exc
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "未知错误").strip().replace(api_token, "[已隐藏]")
+        raise RuntimeError("Let's Encrypt DNS-01 证书申请失败：" + detail[-1200:])
+    live = Path("/etc/letsencrypt/live") / domain
+    cert_path, key_path = live / "fullchain.pem", live / "privkey.pem"
+    if not cert_path.is_file() or not key_path.is_file():
+        raise RuntimeError("Certbot 返回成功，但未找到预期证书文件：" + str(live))
+    inspect_certificate_pair(str(cert_path), str(key_path), domain)
+    return {"domain": domain, "cert": str(cert_path), "key": str(key_path),
+            "message": "DNS-01 证书已签发并通过域名、有效期和公私钥匹配验证"}

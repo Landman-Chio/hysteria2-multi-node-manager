@@ -7,7 +7,7 @@ from urllib.parse import urlparse, parse_qs
 import sys
 _module_dir = str(Path(__file__).resolve().parent)
 if _module_dir not in sys.path: sys.path.insert(0, _module_dir)
-from certificates import inspect_certificate_pair, issue_acme_certificate, validate_acme_inputs
+from certificates import inspect_certificate_pair, issue_acme_certificate, issue_acme_certificate_dns01, validate_acme_inputs
 import yaml
 
 BASE=Path("/etc/hysteria2-hop")
@@ -510,6 +510,57 @@ def create_and_deploy_certificate(node, domain, email):
                 "message": "证书申请成功，已部署到节点并完成重启；旧配置备份：" + str(backup)}
 
 
+def create_and_deploy_certificate_dns01(node, domain, email, api_token):
+    """Issue Cloudflare DNS-01 and atomically attach the certificate to one node."""
+    with node_lifecycle_lock():
+        if node not in node_ids():
+            raise ValueError("节点不存在")
+        domain, email = validate_acme_inputs(domain, email)
+        cfg_path = node_config(node)
+        original = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        tls = original.get("tls") or {}
+        configured_domain = (tls.get("sni") or tls.get("server_name") or
+                             (node_metadata(node).get("domain") if node != "main" else
+                              original.get("server_name")) or "")
+        if not configured_domain:
+            raise ValueError("无法从该节点配置读取域名/SNI；请先补全节点域名后再申请证书")
+        if str(configured_domain).lower().rstrip(".") != domain:
+            raise ValueError("申请域名与节点当前 SNI/域名不一致")
+        issued = issue_acme_certificate_dns01(domain, email, api_token)
+        backup_dir = BACKUP_DIR / ("acme-dns01-" + node_slug(node) + "-" +
+                                   time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
+        backup_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+        backup = backup_dir / "config.yaml"
+        shutil.copy2(cfg_path, backup)
+        updated = dict(original)
+        updated_tls = dict(tls)
+        updated_tls.update(cert=issued["cert"], key=issued["key"])
+        updated["tls"] = updated_tls
+        fd, temp_path = tempfile.mkstemp(prefix=".config-acme-dns01-", dir=str(cfg_path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                yaml.safe_dump(updated, stream, allow_unicode=True, sort_keys=False)
+            os.chmod(temp_path, 0o600)
+            os.replace(temp_path, cfg_path)
+            service = node_service(node)
+            result = run(["systemctl", "restart", service], 30)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "节点重启失败")
+            if run(["systemctl", "is-active", service]).returncode:
+                raise RuntimeError("节点重启后未进入 active 状态")
+        except Exception:
+            try:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
+                shutil.copy2(backup, cfg_path)
+                run(["systemctl", "restart", node_service(node)], 30)
+            except Exception:
+                pass
+            raise
+        return {"node": node, "domain": domain, "cert": issued["cert"],
+                "message": "DNS-01 证书申请成功，已部署到节点并完成重启；旧配置已备份"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version="HY2Manager/0.2"
     def log_message(self,fmt,*args): print("%s - %s"%(self.client_address[0],fmt%args),flush=True)
@@ -569,6 +620,9 @@ class Handler(BaseHTTPRequestHandler):
             data=self.body();path=urlparse(self.path).path
             if path=="/api/certificates/issue":
                 return self.send_json(200,create_and_deploy_certificate(data.get("node",""),data.get("domain",""),data.get("email","")))
+            if path=="/api/certificates/issue-dns01":
+                return self.send_json(200,create_and_deploy_certificate_dns01(
+                    data.get("node",""), data.get("domain",""), data.get("email",""), data.get("cloudflare_api_token","")))
             if path=="/api/node/action":
                 service_action(data.get("id",""),data.get("action",""))
                 return self.send_json(200,{"ok":True})
