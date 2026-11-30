@@ -483,7 +483,9 @@ class Handler(BaseHTTPRequestHandler):
                 host=self.headers.get("Host","")
                 if urlparse(origin).netloc!=host: return self.send_json(403,{"error":"跨站请求已拒绝"})
             data=self.body();path=urlparse(self.path).path
-            if path=="/api/certificates/issue":\n                return self.send_json(200,create_and_deploy_certificate(data.get("node",""),data.get("domain",""),data.get("email","")))\n            if path=="/api/node/action":
+            if path=="/api/certificates/issue":
+                return self.send_json(200,create_and_deploy_certificate(data.get("node",""),data.get("domain",""),data.get("email","")))
+            if path=="/api/node/action":
                 service_action(data.get("id",""),data.get("action",""))
                 return self.send_json(200,{"ok":True})
             if path=="/api/node/create":
