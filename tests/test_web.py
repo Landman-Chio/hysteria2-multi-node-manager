@@ -121,5 +121,67 @@ class WebPanelValidationTests(unittest.TestCase):
             self.assertEqual(node_call[6], str(Path("/etc/letsencrypt/live/node.example.com/fullchain.pem")))
             self.assertEqual(node_call[7], str(Path("/etc/letsencrypt/live/node.example.com/privkey.pem")))
 
+    def test_new_node_can_request_cloudflare_dns01_certificate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "hysteria"
+            binary.write_text("fake")
+            destination = root / "node"
+            systemd = root / "systemd"
+            systemd.mkdir()
+            outbounds = root / "outbounds"
+            outbounds.mkdir()
+            calls = []
+            def fake_run(args, timeout=20):
+                calls.append(list(args))
+                if len(args) > 1 and str(args[1]).endswith("node.py"):
+                    Path(args[2]).write_text(yaml.safe_dump({
+                        "tls": {"cert": args[5], "key": args[6]},
+                        "auth": {"password": args[7]},
+                    }), encoding="utf-8")
+                if len(args) > 2 and args[2] == "outbound-write":
+                    return subprocess.CompletedProcess(args, 0, "type: direct\\n", "")
+                if len(args) > 1 and args[1] == "is-active":
+                    return subprocess.CompletedProcess(args, 0, "active\\n", "")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            token = "cf-test-token-never-returned"
+            with mock.patch.object(WEB, "HY_BIN", binary), \\
+                 mock.patch.object(WEB, "node_ids", return_value=[]), \\
+                 mock.patch.object(WEB, "node_dir", return_value=destination), \\
+                 mock.patch.object(WEB, "SYSTEMD_DIR", systemd), \\
+                 mock.patch.object(WEB, "OUTBOUND_DIR", outbounds), \\
+                 mock.patch.object(WEB, "run", side_effect=fake_run), \\
+                 mock.patch.object(WEB, "issue_acme_certificate_dns01", return_value={
+                     "cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem",
+                     "key":"/etc/letsencrypt/live/node.example.com/privkey.pem",
+                 }) as issue, \\
+                 mock.patch.object(WEB, "issue_acme_certificate") as http_issue, \\
+                 mock.patch.object(WEB, "write_node_metadata", return_value={
+                     "domain":"node.example.com","start":30000,"end":30100,
+                 }), \\
+                 mock.patch.object(WEB, "sync_client_assets", return_value="hysteria2://sample"), \\
+                 mock.patch.object(WEB.time, "sleep"):
+                result = WEB._create_node_unlocked({
+                    "id":"edge-dns01","domain":"node.example.com",
+                    "start":30000,"end":30100,"acme_email":"admin@example.com",
+                    "cloudflare_api_token":token,"auth":"a"*24,"masq":"none",
+                })
+            self.assertEqual(result["id"], "edge-dns01")
+            issue.assert_called_once_with("node.example.com", "admin@example.com", token)
+            http_issue.assert_not_called()
+            node_call = next(call for call in calls if len(call) > 1 and str(call[1]).endswith("node.py"))
+            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+            self.assertEqual(node_call[7], "/etc/letsencrypt/live/node.example.com/privkey.pem")
+
+    def test_cloudflare_token_without_email_is_rejected_before_certificate_issue(self):
+        with mock.patch.object(WEB, "issue_acme_certificate_dns01") as issue:
+            with self.assertRaisesRegex(ValueError, "必须填写 Let’s Encrypt 联系邮箱"):
+                WEB._create_node_unlocked({
+                    "id":"edge-dns01","domain":"node.example.com",
+                    "start":30000,"end":30100,
+                    "cloudflare_api_token":"cf-token",
+                })
+            issue.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

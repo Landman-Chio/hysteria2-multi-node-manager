@@ -33,7 +33,8 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 <div class="field"><label>UDP 端口结束</label><input name="end" type="number" min="1025" max="65535" required value="30100"></div>
 <div class="field"><label>TLS fullchain.pem 路径（手动模式）</label><input name="cert" placeholder="/etc/letsencrypt/live/example/fullchain.pem"></div>
 <div class="field"><label>TLS privkey.pem 路径（手动模式）</label><input name="key" placeholder="/etc/letsencrypt/live/example/privkey.pem"></div>
-<div class="field"><label>Let’s Encrypt 联系邮箱（填写后自动申请证书；与手动路径二选一）</label><input name="acme_email" type="email" placeholder="admin@example.com"></div>
+<div class="field"><label>Let’s Encrypt 联系邮箱（自动申请证书时填写）</label><input name="acme_email" type="email" placeholder="admin@example.com"></div>
+<div class="field full"><label>Cloudflare API Token（可选；填写后使用 DNS-01，无需开放 TCP 80）</label><input name="cloudflare_api_token" type="password" autocomplete="new-password" placeholder="仅在 DNS-01 模式填写；Token 会安全保存用于续期"></div>
 <div class="field"><label>节点认证密码（留空自动生成）</label><input name="auth" placeholder="建议至少 32 位随机密码"></div>
 <div class="field"><label>落地出口</label><select name="outbound" id="nodeOutbound"><option value="">Direct（本机出口）</option></select></div>
 <div class="field"><label>Salamander 混淆密码（可空）</label><input name="obfs" placeholder="留空关闭"></div>
@@ -66,7 +67,7 @@ async function editNode(id){let auth=prompt('新的节点认证密码（至少 1
 async function removeNode(id){if(!confirm('确定删除节点 '+id+'？将先备份节点目录，再停止并删除该节点服务。'))return;try{let d=await api('/api/node/delete','POST',{id:id});alert(d.message);await load()}catch(e){alert(e.message)}}
 async function assign(id){let choices=Array.from(document.querySelector('#nodeOutbound').options);let val=prompt('输入出口 ID；留空表示 Direct：',choices.length>1?choices[1].value:'');if(val===null)return;try{await api('/api/node/assign','POST',{id:id,outbound:val});await load()}catch(e){alert(e.message)}}
 async function removeOutbound(id){if(!confirm('确定删除出口 '+id+'？如果仍有节点引用，系统会拒绝删除。'))return;try{await api('/api/outbound/delete','POST',{id:id});await load()}catch(e){alert(e.message)}}
-document.querySelector('#nodeForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));b.start=Number(b.start);b.end=Number(b.end);try{let d=await api('/api/node/create','POST',b);alert(d.message+(d.share_uri?'\\n分享链接：\\n'+d.share_uri:''));e.target.reset();await load()}catch(err){alert(err.message)}});
+document.querySelector('#nodeForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));b.start=Number(b.start);b.end=Number(b.end);if(b.cloudflare_api_token&&!b.acme_email){alert('使用 Cloudflare DNS-01 时必须填写 Let’s Encrypt 联系邮箱');return}if(b.cloudflare_api_token&&!confirm('将通过 Cloudflare DNS-01 申请证书。Token 会以 0600 权限保存在 VPS 供自动续期使用；不需要开放公网 TCP 80。继续？'))return;try{let d=await api('/api/node/create','POST',b);alert(d.message+(d.share_uri?'\\n分享链接：\\n'+d.share_uri:''));e.target.reset();await load()}catch(err){alert(err.message)}finally{e.target.elements.cloudflare_api_token.value=''}});
 document.querySelector('#outForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));try{let d=await api('/api/outbound/create','POST',b);alert(d.message);e.target.reset();showOutFields();await load()}catch(err){alert(err.message)}});
 showOutFields();load();setInterval(load,20000);
 </script></body></html>'''
@@ -331,10 +332,15 @@ def _create_node_unlocked(data):
     if dest.exists() or nid in node_ids(): raise ValueError("节点 ID 已存在")
     domain=data.get("domain","").strip()
     acme_email=data.get("acme_email","").strip()
+    cloudflare_api_token=data.get("cloudflare_api_token","")
     if acme_email:
         domain,acme_email=validate_acme_inputs(domain,acme_email)
+    elif cloudflare_api_token:
+        raise ValueError("使用 Cloudflare DNS-01 时必须填写 Let’s Encrypt 联系邮箱")
     elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}",domain):
         raise ValueError("域名格式无效")
+    if cloudflare_api_token and not acme_email:
+        raise ValueError("Cloudflare DNS-01 需要 Let’s Encrypt 联系邮箱")
     start=int(data.get("start",0));end=int(data.get("end",0))
     if not (1024<=start<end<=65535): raise ValueError("端口范围无效")
     for existing in node_ids():
@@ -363,7 +369,10 @@ def _create_node_unlocked(data):
     if masq=="proxy" and not re.match(r"^https://[^\s]+$",value): raise ValueError("反向代理伪装必须使用 HTTPS URL")
     if masq not in ("none","proxy","file","string"): raise ValueError("伪装类型无效")
     if acme_email:
-        issued=issue_acme_certificate(domain,acme_email)
+        if cloudflare_api_token:
+            issued=issue_acme_certificate_dns01(domain,acme_email,cloudflare_api_token)
+        else:
+            issued=issue_acme_certificate(domain,acme_email)
         cert_value,key_value=issued["cert"],issued["key"]
     cert=Path(cert_value);key=Path(key_value)
     dest.mkdir(mode=0o700,parents=True)
