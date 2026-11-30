@@ -322,7 +322,7 @@ def _create_node_unlocked(data):
         run(["systemctl","daemon-reload"])
         raise
 def create_node(data):
-    with node_creation_lock():
+    with node_lifecycle_lock():
         return _create_node_unlocked(data)
 
 

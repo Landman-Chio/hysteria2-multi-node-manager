@@ -34,6 +34,7 @@ class NodeCreationConcurrencyTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(WEB, "BASE", self.base),
             mock.patch.object(WEB, "STATE", self.state),
+            mock.patch.object(WEB, "STATE", self.state),
             mock.patch.object(WEB, "NODE_DIR", self.nodes),
             mock.patch.object(WEB, "OUTBOUND_DIR", self.outbounds),
             mock.patch.object(WEB, "SYSTEMD_DIR", self.systemd),
