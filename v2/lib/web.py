@@ -25,7 +25,7 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 </style></head><body><aside><div class="brand">◈ HY2 Manager</div><div class="sub">Hysteria 2 · Multi-node control</div><div class="nav active">▦　总览仪表盘</div><div class="nav">◉　节点与服务</div><div class="nav">⇄　出口配置</div><div class="nav">⚙　系统设置</div><div class="hint" style="position:absolute;bottom:20px">独立 Web 管理服务<br>节点服务不会随面板重启</div></aside><main>
 <div class="top"><div><h1>控制面板</h1><div class="muted">HY2 Manager 多节点管理</div></div><button class="secondary" onclick="load()">刷新</button></div>
 <div class="cards"><div class="card"><div class="muted">节点总数</div><div class="metric" id="total">—</div></div><div class="card"><div class="muted">运行中</div><div class="metric" id="running">—</div></div><div class="card"><div class="muted">已停止</div><div class="metric" id="stopped">—</div></div><div class="card"><div class="muted">出口配置</div><div class="metric" id="outbounds">—</div></div></div>
-<section class="panel"><h2>节点管理</h2><div class="notice">创建节点需要提前在服务器准备好域名证书和私钥。节点 ID 支持中文、斜杠、小数点、横杠及下划线；节点配置写入前会进行参数检查。</div>
+<section class="panel"><h2>节点管理</h2><div class="notice">证书可手动填写路径，或填写 Let’s Encrypt 邮箱自动申请并部署（HTTP-01 需要公网 TCP 80 可达）。节点 ID 支持中文、斜杠、小数点、横杠及下划线；节点配置写入前会进行参数检查。</div>
 <form id="nodeForm"><div class="forms">
 <div class="field"><label>节点标识</label><input name="id" required maxlength="64" placeholder="例如 香港/节点-01"></div>
 <div class="field"><label>域名 / SNI</label><input name="domain" required placeholder="node.example.com"></div>
@@ -33,7 +33,8 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 <div class="field"><label>UDP 端口结束</label><input name="end" type="number" min="1025" max="65535" required value="30100"></div>
 <div class="field"><label>TLS fullchain.pem 路径（手动模式）</label><input name="cert" placeholder="/etc/letsencrypt/live/example/fullchain.pem"></div>
 <div class="field"><label>TLS privkey.pem 路径（手动模式）</label><input name="key" placeholder="/etc/letsencrypt/live/example/privkey.pem"></div>
-<div class="field"><label>Let’s Encrypt 联系邮箱（填写后自动申请证书；与手动路径二选一）</label><input name="acme_email" type="email" placeholder="admin@example.com"></div>\n<div class="field"><label>节点认证密码（留空自动生成）</label><input name="auth" placeholder="建议至少 32 位随机密码"></div>
+<div class="field"><label>Let’s Encrypt 联系邮箱（填写后自动申请证书；与手动路径二选一）</label><input name="acme_email" type="email" placeholder="admin@example.com"></div>
+<div class="field"><label>节点认证密码（留空自动生成）</label><input name="auth" placeholder="建议至少 32 位随机密码"></div>
 <div class="field"><label>落地出口</label><select name="outbound" id="nodeOutbound"><option value="">Direct（本机出口）</option></select></div>
 <div class="field"><label>Salamander 混淆密码（可空）</label><input name="obfs" placeholder="留空关闭"></div>
 <div class="field"><label>伪装类型</label><select name="masq"><option value="none">不配置</option><option value="proxy">HTTPS 反向代理</option><option value="file">本地静态页</option><option value="string">自定义文本</option></select></div>
@@ -346,6 +347,7 @@ def _create_node_unlocked(data):
     if acme_email:
         issued=issue_acme_certificate(domain,acme_email)
         cert_value,key_value=issued["cert"],issued["key"]
+    cert=Path(cert_value);key=Path(key_value)
     dest.mkdir(mode=0o700,parents=True)
     try:
         profile=OUTBOUND_DIR/(outbound_id+".yaml") if outbound_id else None
