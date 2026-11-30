@@ -57,7 +57,7 @@ The web service is independent from Hysteria node services. Restarting the panel
 
 The panel runs with root privileges to manage systemd and protected node configuration. Only give panel credentials to trusted administrators. Node deletion creates a backup, but firewall rules are not automatically removed; inspect UFW and cloud security groups after deleting a node. The panel does not yet provide a browser-based QR image preview/download, a full ACL editor, ACME issuance/renewal, or a dedicated account/session management screen. Use the terminal's legacy-compatible features for workflows not present in the panel.
 
-CI checks Bash syntax, Python compilation, and unit tests. These checks do not replace a real VPS staging test. External UDP handshake, SOCKS5 UDP ASSOCIATE, and full firewall lifecycle testing remain outstanding. Back up existing configurations before updating a production VPS.
+Automated testing now runs on GitHub Actions across Ubuntu and Windows with Python 3.11, 3.12, and 3.13. The Linux integration job downloads the official Hysteria core, generates a temporary certificate and node config, exercises real server port-range startup/shutdown, and checks a systemd start/stop cycle. See [test instructions](tests/README.md). These hosted-runner checks still do not prove reachability from an external public network or validate a real upstream SOCKS5 UDP ASSOCIATE. Back up existing configurations before updating a production VPS.
 
 ## Documentation
 
