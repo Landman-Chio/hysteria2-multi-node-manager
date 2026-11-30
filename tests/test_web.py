@@ -2,6 +2,7 @@ import importlib.util
 import os
 import subprocess
 import unittest
+from unittest import mock
 import tempfile
 import shutil
 from pathlib import Path
@@ -68,6 +69,57 @@ class WebPanelValidationTests(unittest.TestCase):
     def test_common_shell_id_mapping_matches_web_mapping(self):
         command = """source "$1"; valid_id "main" && valid_id "香港/节点-01" && test "$(node_slug "香港/节点-01")" = "{}" && test "$(node_service "香港/节点-01")" = "{}" """.format(WEB.node_slug("香港/节点-01"), WEB.node_service("香港/节点-01"))
         subprocess.run(["bash", "-c", command, "test", str(ROOT / "v2/lib/common.sh")], check=True)
+
+
+
+    def test_new_node_can_request_and_use_lets_encrypt_certificate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "hysteria"
+            binary.write_text("fake")
+            destination = root / "node"
+            systemd = root / "systemd"
+            systemd.mkdir()
+            outbounds = root / "outbounds"
+            outbounds.mkdir()
+            calls = []
+            def fake_run(args, timeout=20):
+                calls.append(list(args))
+                if len(args) > 1 and str(args[1]).endswith("node.py"):
+                    Path(args[2]).write_text(yaml.safe_dump({
+                        "tls": {"cert": args[5], "key": args[6]},
+                        "auth": {"password": args[7]},
+                    }), encoding="utf-8")
+                if len(args) > 1 and args[1] == "outbound-write":
+                    return subprocess.CompletedProcess(args, 0, "type: direct\n", "")
+                if len(args) > 1 and args[1] == "is-active":
+                    return subprocess.CompletedProcess(args, 0, "active\n", "")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            with mock.patch.object(WEB, "HY_BIN", binary), \
+                 mock.patch.object(WEB, "node_ids", return_value=[]), \
+                 mock.patch.object(WEB, "node_dir", return_value=destination), \
+                 mock.patch.object(WEB, "SYSTEMD_DIR", systemd), \
+                 mock.patch.object(WEB, "OUTBOUND_DIR", outbounds), \
+                 mock.patch.object(WEB, "run", side_effect=fake_run), \
+                 mock.patch.object(WEB, "issue_acme_certificate", return_value={
+                     "cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem",
+                     "key":"/etc/letsencrypt/live/node.example.com/privkey.pem",
+                 }) as issue, \
+                 mock.patch.object(WEB, "write_node_metadata", return_value={
+                     "domain":"node.example.com","start":30000,"end":30100,
+                 }), \
+                 mock.patch.object(WEB, "sync_client_assets", return_value="hysteria2://sample"), \
+                 mock.patch.object(WEB.time, "sleep"):
+                result = WEB._create_node_unlocked({
+                    "id":"edge-acme","domain":"node.example.com",
+                    "start":30000,"end":30100,"acme_email":"admin@example.com",
+                    "auth":"a"*24,"masq":"none",
+                })
+            self.assertEqual(result["id"], "edge-acme")
+            issue.assert_called_once_with("node.example.com", "admin@example.com")
+            node_call = next(call for call in calls if len(call) > 1 and str(call[1]).endswith("node.py"))
+            self.assertEqual(node_call[5], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/privkey.pem")
 
 if __name__ == "__main__":
     unittest.main()
