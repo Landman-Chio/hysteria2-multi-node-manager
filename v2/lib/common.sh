@@ -12,15 +12,15 @@ warn(){ printf '[!] %s\n' "$*" >&2; }
 die(){ printf '[x] %s\n' "$*" >&2; return 1; }
 need_root(){ [[ $EUID -eq 0 ]] || die "请使用 root 运行"; }
 valid_id(){
-  local value="${1:-}" segment; local -a _parts
-  [[ -n "$value" && ${#value} -le 64 && "$value" != /* && "$value" != */ ]] || return 1
-  [[ "$value" != *"//"* && "$value" != *$'\n'* && "$value" != *$'\r'* ]] || return 1
-  IFS='/' read -r -a _parts <<< "$value"
-  for segment in "${_parts[@]}"; do
-    [[ -n "$segment" && "$segment" != "." && "$segment" != ".." ]] || return 1
-    [[ "$segment" =~ ^[[:alnum:]_.-]+$ ]] || return 1
-  done
-  return 0
+  python3 - "${1:-}" <<'PY'
+import sys
+value=sys.argv[1]
+parts=value.split("/")
+ok=bool(value) and len(value)<=64 and value!="main" or value=="main"
+ok=ok and not value.startswith("/") and not value.endswith("/") and "//" not in value
+ok=ok and all(part not in ("", ".", "..") and all(ch.isalnum() or ch in "._-" for ch in part) for part in parts)
+raise SystemExit(0 if ok else 1)
+PY
 }
 node_slug(){
   local id="$1"

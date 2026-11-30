@@ -2,6 +2,7 @@ import importlib.util
 import subprocess
 import unittest
 from pathlib import Path
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("hy2_web", ROOT / "v2/lib/web.py")
@@ -27,6 +28,15 @@ class WebPanelValidationTests(unittest.TestCase):
     def test_simple_node_ids_keep_legacy_path_and_unit_names(self):
         self.assertEqual(WEB.node_slug("hk_01"), "hk_01")
         self.assertEqual(WEB.node_service("hk_01"), "hysteria2-hop-hk_01")
+
+    def test_socks5_outbound_builder(self):
+        doc = yaml.safe_load(WEB.make_outbound({"id":"edge","type":"socks5","addr":"127.0.0.1:1080","username":"alice","password":"secret"}))
+        self.assertEqual(doc["type"], "socks5")
+        self.assertEqual(doc["socks5"]["username"], "alice")
+
+    def test_http_outbound_builder_rejects_non_http_url(self):
+        with self.assertRaises(ValueError):
+            WEB.make_outbound({"id":"bad","type":"http","url":"file:///etc/passwd"})
 
     def test_common_shell_id_mapping_matches_web_mapping(self):
         command = 'source "$1"; valid_id "main" && valid_id "香港/节点-01" && [[ "$(node_slug "香港/节点-01")" == "'" + WEB.node_slug("香港/节点-01") + "'" ]] && [[ "$(node_service "香港/节点-01")" == "'" + WEB.node_service("香港/节点-01") + "'" ]]'
