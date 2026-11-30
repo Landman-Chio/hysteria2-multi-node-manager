@@ -6,14 +6,14 @@ import subprocess
 from pathlib import Path
 
 
-def _openssl(args, *, input_data=None):
+def _openssl(args, *, input_data=None, text_output=True):
     binary = shutil.which("openssl")
     if not binary:
         raise RuntimeError("未找到 openssl；请先安装 OpenSSL 后再检查证书")
     try:
         return subprocess.run(
             [binary, *args], input=input_data, capture_output=True,
-            text=input_data is None, timeout=15,
+            text=(text_output if input_data is None else False), timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("执行 OpenSSL 失败：" + str(exc)) from exc
@@ -79,7 +79,7 @@ def inspect_certificate_pair(cert_path, key_path, domain, metadata_only=False):
     ), "解析证书公钥")
     key_public_der = _output(_openssl([
         "pkey", "-in", str(key), "-pubout", "-outform", "DER",
-    ]), "读取私钥公钥")
+    ], text_output=False), "读取私钥公钥")
     if cert_public_der != key_public_der:
         raise ValueError("证书与私钥不匹配")
 

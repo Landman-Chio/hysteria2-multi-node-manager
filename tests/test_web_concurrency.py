@@ -40,6 +40,7 @@ class NodeCreationConcurrencyTests(unittest.TestCase):
             mock.patch.object(WEB, "SYSTEMD_DIR", self.systemd),
             mock.patch.object(WEB, "LIB", ROOT / "v2/lib"),
             mock.patch.object(WEB, "HY_BIN", self.binary),
+            mock.patch.object(WEB, "inspect_certificate_pair", return_value={"status": "valid"}),
             mock.patch.object(WEB, "run", side_effect=self.fake_run),
             mock.patch.object(WEB, "sync_client_assets", return_value="hysteria2://test"),
         ]
