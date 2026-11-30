@@ -120,9 +120,12 @@ def list_outbounds():
                 result.append({"id":f.stem,"type":d.get("type","unknown")})
             except Exception: result.append({"id":f.stem,"type":"invalid"})
     return result
+def valid_outbound_id(value):
+    return isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}",value) is not None
+
 def make_outbound(data):
     oid=data.get("id","")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",oid): raise ValueError("出口 ID 仅允许 1-32 位字母、数字、下划线、横杠")
+    if not valid_outbound_id(oid): raise ValueError("出口 ID 仅允许 1-32 位字母、数字、下划线、横杠")
     kind=data.get("type")
     args=[str(LIB/"config.py"),"outbound-write",oid]
     if kind=="socks5":
@@ -213,11 +216,17 @@ def update_node(data):
         service_action(node,"restart")
         p=run(["systemctl","is-active",node_service(node)])
         if p.returncode: raise RuntimeError("修改后节点未正常运行")
+        uri=sync_client_assets(node,meta,doc)
     except Exception:
         shutil.copy2(dest/"config.yaml",cfg)
+        for rel in ("client.yaml","links","qr"):
+            current=folder/rel;previous=dest/rel
+            if current.is_dir(): shutil.rmtree(current)
+            elif current.exists(): current.unlink()
+            if previous.is_dir(): shutil.copytree(previous,current)
+            elif previous.is_file(): shutil.copy2(previous,current)
         run(["systemctl","restart",node_service(node)],30)
         raise
-    uri=sync_client_assets(node,meta,doc)
     return {"message":"节点参数已更新；客户端配置和分享链接已重新生成。旧配置备份："+str(dest),"share_uri":uri}
 def create_node(data):
     if not HY_BIN.is_file(): raise ValueError("未找到 Hysteria 核心，请先通过终端安装核心")
@@ -239,6 +248,7 @@ def create_node(data):
     cert=Path(data.get("cert",""));key=Path(data.get("key",""))
     if not cert.is_absolute() or not key.is_absolute() or not cert.is_file() or not key.is_file(): raise ValueError("证书和私钥必须是已存在的绝对路径")
     outbound_id=data.get("outbound","")
+    if outbound_id and not valid_outbound_id(outbound_id): raise ValueError("出口 ID 无效")
     if outbound_id and not (OUTBOUND_DIR/(outbound_id+".yaml")).is_file(): raise ValueError("指定的出口配置不存在")
     auth=data.get("auth","").strip() or __import__("secrets").token_urlsafe(36)
     if len(auth)<16 or len(auth)>256: raise ValueError("认证密码长度必须为 16-256 位")
@@ -283,6 +293,7 @@ def create_node(data):
         raise
 def assign_outbound(node,oid):
     if node not in node_ids(): raise ValueError("节点不存在")
+    if oid and not valid_outbound_id(oid): raise ValueError("出口 ID 无效")
     if oid and not (OUTBOUND_DIR/(oid+".yaml")).is_file(): raise ValueError("出口配置不存在")
     cfg=node_config(node)
     BACKUP_DIR.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -294,7 +305,7 @@ def assign_outbound(node,oid):
         if oid:
             p=run(["python3",str(LIB/"config.py"),"apply-outbound",str(cfg),str(OUTBOUND_DIR/(oid+".yaml"))])
         else:
-            p=run(["python3","-c","import sys,yaml; p=sys.argv[1]; d=yaml.safe_load(open(p)) or {}; cur=d.get('outbounds') or []; d['outbounds']=[{'name':'default','type':'direct','direct':{'mode':'auto'}}]+[x for x in cur if isinstance(x,dict) and x.get('name')!='default']; yaml.safe_dump(d,open(p+'.tmp','w'),allow_unicode=True,sort_keys=False); __import__('os').replace(p+'.tmp',p)",str(cfg)])
+            p=run(["python3",str(LIB/"config.py"),"apply-direct",str(cfg)])
         if p.returncode: raise RuntimeError(p.stderr.strip() or "配置写入失败")
         service_action(node,"restart")
         p=run(["systemctl","is-active",node_service(node)])
@@ -388,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(201,{"message":"出口配置已保存"})
             if path=="/api/outbound/delete":
                 oid=data.get("id","")
-                if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",oid): return self.send_json(400,{"error":"出口 ID 无效"})
+                if not valid_outbound_id(oid): return self.send_json(400,{"error":"出口 ID 无效"})
                 for node in node_ids():
                     if any(x.get("name")==oid for x in ((yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}).get("outbounds") or []) if isinstance(x,dict)):
                         return self.send_json(409,{"error":"出口仍被节点 "+node+" 引用，请先为该节点分配其他出口"})

@@ -51,6 +51,17 @@ class ConfigHelperTests(unittest.TestCase):
             self.assertEqual(doc["outbounds"][0]["name"], "hk")
             self.assertIn("backup", [x["name"] for x in doc["outbounds"]])
 
+    def test_apply_direct_is_atomic_and_keeps_private_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.yaml"
+            cfg.write_text(yaml.safe_dump({"outbounds": [{"name": "proxy", "type": "socks5"},
+                                                          {"name": "default", "type": "socks5"}]}))
+            run("apply-direct", cfg)
+            doc = yaml.safe_load(cfg.read_text())
+            self.assertEqual(doc["outbounds"][0]["type"], "direct")
+            self.assertIn("proxy", [x["name"] for x in doc["outbounds"]])
+            self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
+
     def test_acl_rule_file_and_config_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.yaml"

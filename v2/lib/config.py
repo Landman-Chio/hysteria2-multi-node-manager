@@ -106,9 +106,18 @@ def main():
         if failed: raise SystemExit(1)
     elif cmd == "apply-outbound":
         config = load(a[0]); outbound = load(a[1])
+        if not isinstance(outbound, dict) or not outbound.get("name"):
+            raise ValueError("outbound profile must be a named mapping")
         current = config.get("outbounds", [])
         if not isinstance(current, list): raise ValueError("outbounds must be a list")
-        config["outbounds"] = [outbound] + [x for x in current if x.get("name") != outbound["name"]]
+        config["outbounds"] = [outbound] + [x for x in current if not isinstance(x, dict) or x.get("name") != outbound["name"]]
+        save(a[0], config)
+    elif cmd == "apply-direct":
+        config = load(a[0])
+        current = config.get("outbounds", [])
+        if not isinstance(current, list): raise ValueError("outbounds must be a list")
+        direct = {"name": "default", "type": "direct", "direct": {"mode": "auto"}}
+        config["outbounds"] = [direct] + [x for x in current if not isinstance(x, dict) or x.get("name") != "default"]
         save(a[0], config)
     elif cmd == "route-add":
         cfg, route_path, outbound, expr = a

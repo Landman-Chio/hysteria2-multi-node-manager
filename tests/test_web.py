@@ -30,6 +30,13 @@ class WebPanelValidationTests(unittest.TestCase):
         self.assertEqual(WEB.node_slug("hk_01"), "hk_01")
         self.assertEqual(WEB.node_service("hk_01"), "hysteria2-hop-hk_01")
 
+    def test_outbound_id_rejects_path_traversal_and_invalid_names(self):
+        for value in ("../escape", "a/b", "", "含中文", "x" * 33):
+            self.assertFalse(WEB.valid_outbound_id(value), value)
+        self.assertTrue(WEB.valid_outbound_id("edge-01"))
+        with self.assertRaises(ValueError):
+            WEB.make_outbound({"id":"../escape","type":"socks5","addr":"127.0.0.1:1080"})
+
     def test_socks5_outbound_builder(self):
         doc = yaml.safe_load(WEB.make_outbound({"id":"edge","type":"socks5","addr":"127.0.0.1:1080","username":"alice","password":"secret"}))
         self.assertEqual(doc["type"], "socks5")

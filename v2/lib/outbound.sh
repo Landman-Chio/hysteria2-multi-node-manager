@@ -3,7 +3,7 @@ outbound_file(){ printf '%s/%s.yaml' "$OUTBOUND_DIR" "$1"; }
 add_outbound_profile(){
   local id kind addr user pass v4 v6 dev url tmp
   read -r -p "出口 ID: " id
-  valid_id "$id" || die "出口 ID 无效"
+  [[ "$id" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || die "出口 ID 仅允许 1-32 位字母、数字、下划线、横杠"
   [[ ! -e "$(outbound_file "$id")" ]] || die "出口已存在"
   echo "1) SOCKS5/SOCKS5H  2) 本地 Direct  3) HTTP/HTTPS"
   read -r -p "类型 [1-3]: " kind
