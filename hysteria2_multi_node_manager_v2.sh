@@ -313,7 +313,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=full
-ReadWritePaths=/etc/hysteria2-hop /etc/systemd/system /var/log
+ReadWritePaths=/etc/hysteria2-hop /etc/systemd/system /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt /var/log
 [Install]
 WantedBy=multi-user.target
 EOF
