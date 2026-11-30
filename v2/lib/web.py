@@ -314,7 +314,11 @@ def _create_node_unlocked(data):
     dest=node_dir(nid)
     if dest.exists() or nid in node_ids(): raise ValueError("节点 ID 已存在")
     domain=data.get("domain","").strip()
-    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}",domain): raise ValueError("域名格式无效")
+    acme_email=data.get("acme_email","").strip()
+    if acme_email:
+        domain,acme_email=validate_acme_inputs(domain,acme_email)
+    elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}",domain):
+        raise ValueError("域名格式无效")
     start=int(data.get("start",0));end=int(data.get("end",0))
     if not (1024<=start<end<=65535): raise ValueError("端口范围无效")
     for existing in node_ids():
@@ -325,10 +329,8 @@ def _create_node_unlocked(data):
         except ValueError: raise
         except Exception: pass
     cert_value=data.get("cert","").strip();key_value=data.get("key","").strip()
-    acme_email=data.get("acme_email","").strip()
     if acme_email:
         if cert_value or key_value: raise ValueError("自动申请模式请清空手动证书和私钥路径")
-        validate_acme_inputs(domain,acme_email)
     else:
         if not cert_value or not key_value: raise ValueError("请填写证书/私钥路径，或提供 Let’s Encrypt 联系邮箱自动申请")
         cert=Path(cert_value);key=Path(key_value)
