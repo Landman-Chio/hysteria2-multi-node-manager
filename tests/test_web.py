@@ -170,8 +170,8 @@ class WebPanelValidationTests(unittest.TestCase):
             issue.assert_called_once_with("node.example.com", "admin@example.com", token)
             http_issue.assert_not_called()
             node_call = next(call for call in calls if len(call) > 1 and str(call[1]).endswith("node.py"))
-            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
-            self.assertEqual(node_call[7], "/etc/letsencrypt/live/node.example.com/privkey.pem")
+            self.assertEqual(node_call[6], str(Path("/etc/letsencrypt/live/node.example.com/fullchain.pem")))
+            self.assertEqual(node_call[7], str(Path("/etc/letsencrypt/live/node.example.com/privkey.pem")))
 
     def test_cloudflare_token_without_email_is_rejected_before_certificate_issue(self):
         with mock.patch.object(WEB, "issue_acme_certificate_dns01") as issue:
