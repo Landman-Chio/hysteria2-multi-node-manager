@@ -108,7 +108,7 @@ def validate_acme_inputs(domain, email):
     except UnicodeError as exc:
         raise ValueError("域名格式无效") from exc
     if len(ascii_domain) > 253 or not re.fullmatch(
-        r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}",
+        r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
         ascii_domain,
     ):
         raise ValueError("域名格式无效；请输入完整主机名，例如 node.example.com")
