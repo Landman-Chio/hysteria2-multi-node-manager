@@ -145,21 +145,21 @@ class WebPanelValidationTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, "active\\n", "")
                 return subprocess.CompletedProcess(args, 0, "", "")
             token = "cf-test-token-never-returned"
-            with mock.patch.object(WEB, "HY_BIN", binary), \\
-                 mock.patch.object(WEB, "node_ids", return_value=[]), \\
-                 mock.patch.object(WEB, "node_dir", return_value=destination), \\
-                 mock.patch.object(WEB, "SYSTEMD_DIR", systemd), \\
-                 mock.patch.object(WEB, "OUTBOUND_DIR", outbounds), \\
-                 mock.patch.object(WEB, "run", side_effect=fake_run), \\
+            with mock.patch.object(WEB, "HY_BIN", binary), \
+                 mock.patch.object(WEB, "node_ids", return_value=[]), \
+                 mock.patch.object(WEB, "node_dir", return_value=destination), \
+                 mock.patch.object(WEB, "SYSTEMD_DIR", systemd), \
+                 mock.patch.object(WEB, "OUTBOUND_DIR", outbounds), \
+                 mock.patch.object(WEB, "run", side_effect=fake_run), \
                  mock.patch.object(WEB, "issue_acme_certificate_dns01", return_value={
                      "cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem",
                      "key":"/etc/letsencrypt/live/node.example.com/privkey.pem",
-                 }) as issue, \\
-                 mock.patch.object(WEB, "issue_acme_certificate") as http_issue, \\
+                 }) as issue, \
+                 mock.patch.object(WEB, "issue_acme_certificate") as http_issue, \
                  mock.patch.object(WEB, "write_node_metadata", return_value={
                      "domain":"node.example.com","start":30000,"end":30100,
-                 }), \\
-                 mock.patch.object(WEB, "sync_client_assets", return_value="hysteria2://sample"), \\
+                 }), \
+                 mock.patch.object(WEB, "sync_client_assets", return_value="hysteria2://sample"), \
                  mock.patch.object(WEB.time, "sleep"):
                 result = WEB._create_node_unlocked({
                     "id":"edge-dns01","domain":"node.example.com",
