@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HY2 Manager authenticated web control plane."""
-import argparse, base64, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time, shlex, urllib.parse
+import argparse, base64, contextlib, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time, shlex, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -12,6 +12,7 @@ CONFIG=STATE/"web.json"
 NODE_DIR=BASE/"nodes"
 OUTBOUND_DIR=STATE/"outbounds"
 BACKUP_DIR=STATE/"web-backups"
+SYSTEMD_DIR=Path("/etc/systemd/system")
 LIB=Path(__file__).resolve().parent
 HY_BIN=Path("/usr/local/bin/hysteria")
 
@@ -228,7 +229,36 @@ def update_node(data):
         run(["systemctl","restart",node_service(node)],30)
         raise
     return {"message":"节点参数已更新；客户端配置和分享链接已重新生成。旧配置备份："+str(dest),"share_uri":uri}
-def create_node(data):
+
+@contextlib.contextmanager
+def node_creation_lock():
+    """Serialize node creation across threads and processes."""
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (STATE / "node-create.lock").open("a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0)
+            if not lock_file.read(1):
+                lock_file.seek(0)
+                lock_file.write(bytes(1))
+                lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _create_node_unlocked(data):
     if not HY_BIN.is_file(): raise ValueError("未找到 Hysteria 核心，请先通过终端安装核心")
     nid=data.get("id","").strip()
     if not valid_node_id(nid): raise ValueError("节点 ID 无效；支持中文、斜杠、小数点、横杠和下划线，不能含空路径段")
@@ -271,7 +301,7 @@ def create_node(data):
         (dest/"node.env").write_text("NODE_ID="+nid+"\nDOMAIN="+domain+"\nPORT_RANGE="+str(start)+"-"+str(end)+"\n",encoding="utf-8")
         os.chmod(dest/"node.id",0o600);os.chmod(dest/"node.env",0o600)
         meta=write_node_metadata(dest,nid,domain,start,end)
-        svc=node_service(nid);unit=Path("/etc/systemd/system")/(svc+".service")
+        svc=node_service(nid);unit=SYSTEMD_DIR/(svc+".service")
         unit.write_text("[Unit]\nDescription=Hysteria 2 Managed Node ("+nid.replace("\n","")+")\nWants=network-online.target\nAfter=network-online.target\n[Service]\nType=simple\nUser=root\nExecStart="+str(HY_BIN)+" server -c "+str(dest/"config.yaml")+"\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=1048576\nNoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n",encoding="utf-8")
         os.chmod(unit,0o644)
         p=run(["systemctl","daemon-reload"])
@@ -291,6 +321,11 @@ def create_node(data):
         shutil.rmtree(dest,ignore_errors=True)
         run(["systemctl","daemon-reload"])
         raise
+def create_node(data):
+    with node_creation_lock():
+        return _create_node_unlocked(data)
+
+
 def assign_outbound(node,oid):
     if node not in node_ids(): raise ValueError("节点不存在")
     if oid and not valid_outbound_id(oid): raise ValueError("出口 ID 无效")
