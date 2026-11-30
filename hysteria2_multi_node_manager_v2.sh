@@ -10,7 +10,7 @@ if [[ ! -d "$V2_ROOT/lib" ]]; then
   for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
     curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
   done
-  for helper in config.py node.py web.py; do
+  for helper in config.py node.py web.py certificates.py; do
     curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
   done
   chmod 0644 "$V2_ROOT/lib/"*
@@ -298,6 +298,7 @@ PY
   install -d -m 0755 /usr/local/lib/hy2-manager-v2/lib
   [[ -f "$V2_ROOT/lib/web.py" ]] || curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/v2/lib/web.py" -o "$V2_ROOT/lib/web.py"
   install -m 0644 "$V2_ROOT/lib/web.py" /usr/local/lib/hy2-manager-v2/lib/web.py
+  install -m 0644 "$V2_ROOT/lib/certificates.py" /usr/local/lib/hy2-manager-v2/lib/certificates.py
   install -d -m 0755 /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
   cat > /etc/systemd/system/hy2-manager-web.service <<'EOF'
 [Unit]
