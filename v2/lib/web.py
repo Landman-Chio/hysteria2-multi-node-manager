@@ -428,6 +428,57 @@ def delete_node(node):
         return _delete_node_unlocked(node)
 
 
+
+def create_and_deploy_certificate(node, domain, email):
+    """Issue a certificate and atomically attach it to one existing node."""
+    with node_lifecycle_lock():
+        if node not in node_ids():
+            raise ValueError("节点不存在")
+        domain, email = validate_acme_inputs(domain, email)
+        cfg_path = node_config(node)
+        original = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        tls = original.get("tls") or {}
+        configured_domain = (tls.get("sni") or tls.get("server_name") or
+                             (node_metadata(node).get("domain") if node != "main" else
+                              original.get("server_name")) or "")
+        if configured_domain and str(configured_domain).lower().rstrip(".") != domain:
+            raise ValueError("申请域名与节点当前 SNI/域名不一致；请先修改节点域名，避免证书和客户端配置不匹配")
+        issued = issue_acme_certificate(domain, email)
+        backup_dir = BACKUP_DIR / ("acme-" + node_slug(node) + "-" +
+                                   time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
+        backup_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+        backup = backup_dir / "config.yaml"
+        shutil.copy2(cfg_path, backup)
+        updated = dict(original)
+        updated_tls = dict(tls)
+        updated_tls.update(cert=issued["cert"], key=issued["key"])
+        updated["tls"] = updated_tls
+        fd, temp_path = tempfile.mkstemp(prefix=".config-acme-", dir=str(cfg_path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                yaml.safe_dump(updated, stream, allow_unicode=True, sort_keys=False)
+            os.chmod(temp_path, 0o600)
+            os.replace(temp_path, cfg_path)
+            service = node_service(node)
+            result = run(["systemctl", "restart", service], 30)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "节点重启失败")
+            active = run(["systemctl", "is-active", service])
+            if active.returncode:
+                raise RuntimeError("节点重启后未进入 active 状态")
+        except Exception:
+            try:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
+                shutil.copy2(backup, cfg_path)
+                run(["systemctl", "restart", node_service(node)], 30)
+            except Exception:
+                pass
+            raise
+        return {"node": node, "domain": domain, "cert": issued["cert"],
+                "message": "证书申请成功，已部署到节点并完成重启；旧配置备份：" + str(backup)}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version="HY2Manager/0.2"
     def log_message(self,fmt,*args): print("%s - %s"%(self.client_address[0],fmt%args),flush=True)
