@@ -333,5 +333,22 @@ class WebAPIIntegrationTests(unittest.TestCase):
                 WEB.create_and_deploy_certificate("edge","node.example.com","a@example.com")
         issue.assert_not_called()
 
+
+    def test_certificate_renewal_status_api_is_authenticated(self):
+        status_data = {
+            "certbot_installed": True,
+            "deploy_hook_installed": True,
+            "timer_active": True,
+            "timer": "certbot.timer",
+            "log": "/var/log/hy2-manager-cert-renew.log",
+        }
+        with mock.patch.object(WEB, "certificate_renewal_status", return_value=status_data):
+            status, payload = self.request("/api/certificates/renewal")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["timer_active"])
+        self.assertEqual(payload["timer"], "certbot.timer")
+        status, _ = self.request("/api/certificates/renewal", auth=False)
+        self.assertEqual(status, 401)
+
 if __name__ == "__main__":
     unittest.main()
