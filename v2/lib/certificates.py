@@ -196,7 +196,8 @@ def issue_acme_certificate_dns01(domain, email, api_token, *, certbot=None,
     credentials = credentials_dir / (domain + ".ini")
     fd, temporary = tempfile.mkstemp(prefix=".cloudflare-", dir=str(credentials_dir))
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write("dns_cloudflare_api_token = " + api_token + "\n")
         os.replace(temporary, credentials)
