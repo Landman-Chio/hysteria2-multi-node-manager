@@ -85,6 +85,7 @@ class ConfigHelperTests(unittest.TestCase):
             self.assertEqual(len(rules), 2)
             self.assertEqual(rules[0]["outbound"], "reject")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX fake-curl test only")
     def test_outbound_probe_uses_private_curl_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.yaml"
