@@ -90,7 +90,7 @@ class WebPanelValidationTests(unittest.TestCase):
                         "tls": {"cert": args[5], "key": args[6]},
                         "auth": {"password": args[7]},
                     }), encoding="utf-8")
-                if len(args) > 1 and args[2] == "outbound-write":
+                if len(args) > 2 and args[2] == "outbound-write":
                     return subprocess.CompletedProcess(args, 0, "type: direct\n", "")
                 if len(args) > 1 and args[1] == "is-active":
                     return subprocess.CompletedProcess(args, 0, "active\n", "")
