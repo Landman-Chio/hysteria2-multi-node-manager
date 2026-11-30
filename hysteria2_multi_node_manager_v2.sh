@@ -341,7 +341,8 @@ EOF
   fi
   info "证书续期部署钩子已安装；日志：/var/log/hy2-manager-cert-renew.log"
 }
-\nweb_install(){
+
+web_install(){
   need_root; ensure_layout
   local user pass pass2 salt hash
   if [[ -s "$STATE_DIR/web.json" ]]; then install_cert_renewal; warn "Web 面板已初始化；如需修改请运行 hy2 web config"; return 0; fi
@@ -384,7 +385,8 @@ ReadWritePaths=/etc/hysteria2-hop /etc/systemd/system /etc/letsencrypt /var/lib/
 WantedBy=multi-user.target
 EOF
   chmod 0644 /etc/systemd/system/hy2-manager-web.service
-  systemctl daemon-reload; systemctl enable --now hy2-manager-web.service\n  install_cert_renewal
+  systemctl daemon-reload; systemctl enable --now hy2-manager-web.service
+  install_cert_renewal
   info "Web 面板已安装并启动，默认仅监听 127.0.0.1:8765"
   echo "SSH 隧道示例：ssh -L 8765:127.0.0.1:8765 root@你的VPS"
   echo "浏览器访问：http://127.0.0.1:8765"
