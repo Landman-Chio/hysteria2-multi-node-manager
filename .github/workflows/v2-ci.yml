@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   unit-tests:
-    name: Unit tests (${{ matrix.os }})
+    name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +30,7 @@ jobs:
           bash -n hysteria2_multi_node_manager_v2.sh
           for file in v2/lib/*.sh; do bash -n "$file"; done
       - name: Python compile checks
-        run: python -m py_compile v2/lib/*.py
+        run: python -c "import pathlib, py_compile; [py_compile.compile(str(p), doraise=True) for p in pathlib.Path('v2/lib').glob('*.py')]"
       - name: Unit tests
         run: python -m unittest discover -s tests -v
   hysteria-integration:
