@@ -50,7 +50,7 @@ The web service is independent from Hysteria node services. Restarting the panel
 - `hy2 status` — list nodes
 - `hy2 web status` — panel service status
 - `hy2 web logs` — panel logs
-- `hy2 web config` — bind/TLS settings
+- `hy2 web config` — bind/TLS settings\n- `hy2 web renewal` — install/update the Certbot deploy hook and enable automatic renewal
 - `hy2 web restart` / `hy2 web stop` — panel service control
 
 ## Safety and current limitations
