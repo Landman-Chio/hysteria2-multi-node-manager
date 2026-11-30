@@ -275,10 +275,10 @@ web_install(){
   need_root; ensure_layout
   local user pass pass2 salt hash
   if [[ -s "$STATE_DIR/web.json" ]]; then warn "Web 面板已初始化；如需修改请运行 hy2 web config"; return 0; fi
-  read -r -p "设置面板管理员用户名 [admin]: " user; user="\${user:-admin}"
+  read -r -p "设置面板管理员用户名 [admin]: " user; user="${user:-admin}"
   [[ "$user" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "用户名格式无效"
   read -r -s -p "设置管理员密码（至少 12 位）: " pass; echo
-  (( \${#pass} >= 12 )) || die "密码至少 12 位"
+  (( ${#pass} >= 12 )) || die "密码至少 12 位"
   read -r -s -p "再次输入密码: " pass2; echo
   [[ "$pass" == "$pass2" ]] || die "两次密码不一致"
   salt="$(openssl rand -hex 16)"
@@ -323,7 +323,7 @@ web_config(){
   local mode host port cert key
   echo "1) 本机安全模式（127.0.0.1）  2) 指定地址/公网模式（必须 HTTPS）"
   read -r -p "选择 [1-2]: " mode
-  read -r -p "面板端口 [8765]: " port; port="\${port:-8765}"
+  read -r -p "面板端口 [8765]: " port; port="${port:-8765}"
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1024 && port <= 65535 )) || die "端口无效"
   cert=""; key=""
   if [[ "$mode" == 1 ]]; then host="127.0.0.1"
@@ -347,7 +347,7 @@ PY
 }
 web_menu(){
   need_root
-  case "\${1:-}" in
+  case "${1:-}" in
     install) web_install ;;
     config) web_config ;;
     status) systemctl --no-pager --full status hy2-manager-web.service || true ;;
@@ -359,8 +359,8 @@ web_menu(){
   esac
 }
 dispatch(){
-  case "\${1:-}" in
-    web) shift; web_menu "\${1:-}" ;;
+  case "${1:-}" in
+    web) shift; web_menu "${1:-}" ;;
     status) show_nodes ;;
     restart) systemctl restart hysteria2-hop 2>/dev/null || true; while IFS= read -r id; do [[ -n "$id" && "$id" != main ]] && systemctl restart "$(node_service "$id")"; done < <(list_nodes); info "已发送节点重启命令" ;;
     update) update_core ;;

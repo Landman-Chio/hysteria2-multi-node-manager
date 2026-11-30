@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-V2_VERSION="2.0.0"
+V2_VERSION="2.1.0"
 LEGACY_BASE="/etc/hysteria2-hop"
 STATE_DIR="$LEGACY_BASE/.manager-v2"
 NODE_DIR="$LEGACY_BASE/nodes"
