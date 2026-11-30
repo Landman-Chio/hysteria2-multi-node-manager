@@ -35,7 +35,8 @@ Keep the panel on localhost whenever possible. `hy2 web config` can configure an
 - Dashboard: node totals, active/stopped state, listener, and outbound assignment.
 - Node creation and editing from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths or automatic Let’s Encrypt HTTP-01 / Cloudflare DNS-01 issuance, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
 - Client YAML and share links are regenerated when creating/editing nodes; QR image files are generated when `qrencode` is installed.
-- Node start/stop/restart and recent journal logs.\n- Certbot deploy hook: after a successful renewal, validate the new certificate and restart only active nodes that reference that exact certificate; stopped nodes remain stopped. Renewal actions are logged to `/var/log/hy2-manager-cert-renew.log`.
+- Node start/stop/restart and recent journal logs.
+- Certbot deploy hook: after a successful renewal, validate the new certificate and restart only active nodes that reference that exact certificate; stopped nodes remain stopped. Renewal actions are logged to `/var/log/hy2-manager-cert-renew.log`.
 - Node deletion with a pre-delete directory backup. The main legacy node cannot be deleted from the web UI.
 - Outbound profile creation: SOCKS5/SOCKS5H, HTTP/HTTPS, and Direct with bind IPv4/IPv6/device.
 - Assign an outbound to a node. The configuration is backed up before applying; a failed restart restores the previous config.
@@ -50,7 +51,8 @@ The web service is independent from Hysteria node services. Restarting the panel
 - `hy2 status` — list nodes
 - `hy2 web status` — panel service status
 - `hy2 web logs` — panel logs
-- `hy2 web config` — bind/TLS settings\n- `hy2 web renewal` — install/update the Certbot deploy hook and enable automatic renewal
+- `hy2 web config` — bind/TLS settings
+- `hy2 web renewal` — install/update the Certbot deploy hook and enable automatic renewal
 - `hy2 web restart` / `hy2 web stop` — panel service control
 
 ## Safety and current limitations
@@ -69,4 +71,4 @@ Automated testing now runs on GitHub Actions across Ubuntu and Windows with Pyth
 
 ## Cloudflare DNS-01 certificate issuance
 
-The certificate panel supports Cloudflare DNS-01 for existing nodes, and the node-creation form can also request a certificate in one step. On Debian/Ubuntu, install the authenticator with \`sudo apt-get install python3-certbot-dns-cloudflare\`; \`hy2 web renewal\` attempts this automatically when apt is available. Create a Cloudflare API Token scoped to the relevant zone with **Zone / Zone / Read** and **Zone / DNS / Edit** permissions. Enter the token only in the authenticated node-creation or certificate form. It is stored in \`/etc/letsencrypt/hy2-cloudflare/<domain>.ini\` with mode \`0600\`, in a directory with mode \`0700\`. The token is not returned by the API or included in Certbot command-line arguments. Certbot's renewal configuration reuses the DNS authenticator and credentials file, and the existing deploy hook handles post-renewal node validation and restarts. For a new node, leave manual certificate/key paths empty, enter the contact email and Cloudflare token, and submit the form. DNS-01 does not require inbound TCP 80. The token remains on the VPS to permit unattended renewal; revoke it in Cloudflare if it is no longer needed.
+The certificate panel supports Cloudflare DNS-01 for existing nodes, and the node-creation form can also request a certificate in one step. On Debian/Ubuntu, install the authenticator with `sudo apt-get install python3-certbot-dns-cloudflare`; `hy2 web renewal` attempts this automatically when apt is available. Create a Cloudflare API Token scoped to the relevant zone with **Zone / Zone / Read** and **Zone / DNS / Edit** permissions. Enter the token only in the authenticated node-creation or certificate form. It is stored in `/etc/letsencrypt/hy2-cloudflare/<domain>.ini` with mode `0600`, in a directory with mode `0700`. The token is not returned by the API or included in Certbot command-line arguments. Certbot's renewal configuration reuses the DNS authenticator and credentials file, and the existing deploy hook handles post-renewal node validation and restarts. For a new node, leave manual certificate/key paths empty, enter the contact email and Cloudflare token, and submit the form. DNS-01 does not require inbound TCP 80. The token remains on the VPS to permit unattended renewal; revoke it in Cloudflare if it is no longer needed.
