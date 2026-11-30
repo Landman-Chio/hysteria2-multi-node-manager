@@ -33,7 +33,7 @@ Keep the panel on localhost whenever possible. `hy2 web config` can configure an
 ## Web features in v2.2.0
 
 - Dashboard: node totals, active/stopped state, listener, and outbound assignment.
-- Node creation and editing from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
+- Node creation and editing from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths or automatic Let’s Encrypt HTTP-01 issuance by contact email, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
 - Client YAML and share links are regenerated when creating/editing nodes; QR image files are generated when `qrencode` is installed.
 - Node start/stop/restart and recent journal logs.
 - Node deletion with a pre-delete directory backup. The main legacy node cannot be deleted from the web UI.

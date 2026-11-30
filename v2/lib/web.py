@@ -31,9 +31,9 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 <div class="field"><label>域名 / SNI</label><input name="domain" required placeholder="node.example.com"></div>
 <div class="field"><label>UDP 端口起始</label><input name="start" type="number" min="1024" max="65534" required value="30000"></div>
 <div class="field"><label>UDP 端口结束</label><input name="end" type="number" min="1025" max="65535" required value="30100"></div>
-<div class="field"><label>TLS fullchain.pem 路径</label><input name="cert" required placeholder="/etc/letsencrypt/live/example/fullchain.pem"></div>
-<div class="field"><label>TLS privkey.pem 路径</label><input name="key" required placeholder="/etc/letsencrypt/live/example/privkey.pem"></div>
-<div class="field"><label>节点认证密码（留空自动生成）</label><input name="auth" placeholder="建议至少 32 位随机密码"></div>
+<div class="field"><label>TLS fullchain.pem 路径（手动模式）</label><input name="cert" placeholder="/etc/letsencrypt/live/example/fullchain.pem"></div>
+<div class="field"><label>TLS privkey.pem 路径（手动模式）</label><input name="key" placeholder="/etc/letsencrypt/live/example/privkey.pem"></div>
+<div class="field"><label>Let’s Encrypt 联系邮箱（填写后自动申请证书；与手动路径二选一）</label><input name="acme_email" type="email" placeholder="admin@example.com"></div>\n<div class="field"><label>节点认证密码（留空自动生成）</label><input name="auth" placeholder="建议至少 32 位随机密码"></div>
 <div class="field"><label>落地出口</label><select name="outbound" id="nodeOutbound"><option value="">Direct（本机出口）</option></select></div>
 <div class="field"><label>Salamander 混淆密码（可空）</label><input name="obfs" placeholder="留空关闭"></div>
 <div class="field"><label>伪装类型</label><select name="masq"><option value="none">不配置</option><option value="proxy">HTTPS 反向代理</option><option value="file">本地静态页</option><option value="string">自定义文本</option></select></div>
@@ -324,9 +324,15 @@ def _create_node_unlocked(data):
         except ValueError: raise
         except Exception: pass
     cert_value=data.get("cert","").strip();key_value=data.get("key","").strip()
-    cert=Path(cert_value);key=Path(key_value)
-    if not cert.is_absolute() or not key.is_absolute(): raise ValueError("证书和私钥必须使用绝对路径")
-    inspect_certificate_pair(cert_value,key_value,domain)
+    acme_email=data.get("acme_email","").strip()
+    if acme_email:
+        if cert_value or key_value: raise ValueError("自动申请模式请清空手动证书和私钥路径")
+        validate_acme_inputs(domain,acme_email)
+    else:
+        if not cert_value or not key_value: raise ValueError("请填写证书/私钥路径，或提供 Let’s Encrypt 联系邮箱自动申请")
+        cert=Path(cert_value);key=Path(key_value)
+        if not cert.is_absolute() or not key.is_absolute(): raise ValueError("证书和私钥必须使用绝对路径")
+        inspect_certificate_pair(cert_value,key_value,domain)
     outbound_id=data.get("outbound","")
     if outbound_id and not valid_outbound_id(outbound_id): raise ValueError("出口 ID 无效")
     if outbound_id and not (OUTBOUND_DIR/(outbound_id+".yaml")).is_file(): raise ValueError("指定的出口配置不存在")
@@ -337,6 +343,9 @@ def _create_node_unlocked(data):
     masq=data.get("masq","none");value=data.get("masq_value","")
     if masq=="proxy" and not re.match(r"^https://[^\s]+$",value): raise ValueError("反向代理伪装必须使用 HTTPS URL")
     if masq not in ("none","proxy","file","string"): raise ValueError("伪装类型无效")
+    if acme_email:
+        issued=issue_acme_certificate(domain,acme_email)
+        cert_value,key_value=issued["cert"],issued["key"]
     dest.mkdir(mode=0o700,parents=True)
     try:
         profile=OUTBOUND_DIR/(outbound_id+".yaml") if outbound_id else None
