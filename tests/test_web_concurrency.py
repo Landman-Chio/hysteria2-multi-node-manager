@@ -135,9 +135,9 @@ class NodeCreationConcurrencyTests(unittest.TestCase):
             lambda: WEB.assign_outbound("life-assign", "edge"),
             lambda: WEB.delete_node("life-delete"),
         ]
-        with mock.patch.object(WEB, "_create_node_unlocked", side_effect=work), \\
-             mock.patch.object(WEB, "_update_node_unlocked", side_effect=work), \\
-             mock.patch.object(WEB, "_assign_outbound_unlocked", side_effect=work), \\
+        with mock.patch.object(WEB, "_create_node_unlocked", side_effect=work), \
+             mock.patch.object(WEB, "_update_node_unlocked", side_effect=work), \
+             mock.patch.object(WEB, "_assign_outbound_unlocked", side_effect=work), \
              mock.patch.object(WEB, "_delete_node_unlocked", side_effect=work):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(pool.map(lambda operation: operation(), operations))
