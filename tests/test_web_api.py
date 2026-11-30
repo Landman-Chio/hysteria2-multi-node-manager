@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
@@ -193,6 +194,73 @@ class WebAPIIntegrationTests(unittest.TestCase):
         self.assertIn("仍被节点", payload["error"])
         self.assertTrue(profile.exists())
 
+
+
+    def test_rejects_oversized_request_body(self):
+        req = urllib.request.Request(
+            self.url + "/api/node/action",
+            data=b'{"x":"' + (b'a' * 17000) + b'"}',
+            headers={"Authorization": self.auth, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            self.fail("expected HTTP 400")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 400)
+            self.assertIn("请求体大小无效", exc.read().decode("utf-8"))
+
+    def test_invalid_basic_auth_is_rejected(self):
+        req = urllib.request.Request(
+            self.url + "/api/overview",
+            headers={"Authorization": "Basic bm90LXRoZS1wYXNzd29yZA=="},
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            self.fail("expected HTTP 401")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 401)
+
+    def test_path_traversal_node_id_is_rejected_before_service_call(self):
+        with mock.patch.object(WEB, "node_ids", return_value=["node-a"]):
+            status, payload = self.request(
+                "/api/node/action", "POST",
+                {"id": "../../etc/passwd", "action": "restart"},
+            )
+        self.assertEqual(status, 400)
+        self.assertIn("节点不存在", payload["error"])
+
+    def test_path_traversal_outbound_id_is_rejected(self):
+        status, payload = self.request("/api/outbound/create", "POST", {
+            "id": "../escape",
+            "type": "socks5",
+            "addr": "127.0.0.1:1080",
+        })
+        self.assertEqual(status, 400)
+        self.assertIn("出口 ID", payload["error"])
+        self.assertFalse((self.base.parent / "escape.yaml").exists())
+
+    def test_concurrent_node_actions_are_dispatched_without_cross_talk(self):
+        node_names = ["node-%02d" % n for n in range(12)]
+        observed = []
+        observed_lock = threading.Lock()
+
+        def record_action(node, action):
+            with observed_lock:
+                observed.append((node, action))
+
+        with mock.patch.object(WEB, "node_ids", return_value=node_names), \
+             mock.patch.object(WEB, "service_action", side_effect=record_action):
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                results = list(pool.map(
+                    lambda node: self.request(
+                        "/api/node/action", "POST", {"id": node, "action": "restart"}
+                    ),
+                    node_names,
+                ))
+
+        self.assertEqual([status for status, _ in results], [200] * len(node_names))
+        self.assertCountEqual(observed, [(node, "restart") for node in node_names])
 
 if __name__ == "__main__":
     unittest.main()
