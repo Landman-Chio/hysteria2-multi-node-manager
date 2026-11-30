@@ -40,19 +40,20 @@ install_manager(){
     rm -f "$legacy_tmp"
     ln -sfn "$legacy" /usr/local/bin/hy2-v1.5
   fi
-  install -d -m 0755 "$V2_ROOT"
-  if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then
-    cp -a "$SELF_DIR/v2/." "$V2_ROOT/"
+  local install_root="/usr/local/lib/hy2-manager-v2"
+  install -d -m 0755 "$install_root/lib"
+  if [[ -d "$SELF_DIR/v2" ]]; then
+    cp -a "$SELF_DIR/v2/." "$install_root/"
   else
     local raw_base="https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main"
     local module
     for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
-      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$V2_ROOT/lib/$module.new"
-      chmod 0644 "$V2_ROOT/lib/$module.new"; mv -f "$V2_ROOT/lib/$module.new" "$V2_ROOT/lib/$module"
+      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$install_root/lib/$module.new"
+      chmod 0644 "$install_root/lib/$module.new"; mv -f "$install_root/lib/$module.new" "$install_root/lib/$module"
     done
     for module in config.py node.py web.py certificates.py; do
-      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$V2_ROOT/lib/$module.new"
-      chmod 0644 "$V2_ROOT/lib/$module.new"; mv -f "$V2_ROOT/lib/$module.new" "$V2_ROOT/lib/$module"
+      curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$install_root/lib/$module.new"
+      chmod 0644 "$install_root/lib/$module.new"; mv -f "$install_root/lib/$module.new" "$install_root/lib/$module"
     done
   fi
   install -m 0755 "$0" "$target"
