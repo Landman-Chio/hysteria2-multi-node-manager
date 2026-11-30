@@ -80,6 +80,34 @@ class CertificateValidationTests(unittest.TestCase):
         self.assertIn("--preferred-challenges", calls[0][0])
         self.assertEqual(result["domain"], "node.example.com")
 
+    def test_cloudflare_dns01_writes_private_credentials_and_uses_dns_plugin(self):
+        from certificates import issue_acme_certificate_dns01
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            def runner(command, **kwargs):
+                calls.append((command, kwargs))
+                return subprocess.CompletedProcess(command, 0, "", "")
+            with (
+                mock.patch("certificates.shutil.which", return_value="/usr/bin/certbot"),
+                mock.patch("certificates.Path.is_file", return_value=True),
+                mock.patch("certificates.inspect_certificate_pair", return_value={"status": "valid"}),
+            ):
+                result = issue_acme_certificate_dns01("node.example.com", "a@example.com", "A"*40,
+                    runner=runner, credentials_dir=Path(directory))
+            command = calls[0][0]
+            self.assertIn("dns-cloudflare", command)
+            credentials = Path(command[command.index("--dns-cloudflare-credentials") + 1])
+            self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
+            self.assertIn("dns_cloudflare_api_token = " + "A"*40, credentials.read_text())
+            self.assertNotIn("A"*40, str(result))
+
+    def test_cloudflare_token_is_validated_before_writing(self):
+        from certificates import issue_acme_certificate_dns01
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "Token 格式无效"):
+                issue_acme_certificate_dns01("node.example.com", "a@example.com", "bad",
+                    credentials_dir=Path(directory))
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
 if __name__ == "__main__":
     unittest.main()

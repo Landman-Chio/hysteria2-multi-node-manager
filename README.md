@@ -65,3 +65,8 @@ Automated testing now runs on GitHub Actions across Ubuntu and Windows with Pyth
 
 - [v2.0.0 architecture and preview notes](README-v2.0.0.md)
 - [Legacy v1.5.0 manager](hysteria2_port_hopping_manager_v1.5.0.sh)
+
+
+## Cloudflare DNS-01 certificate issuance
+
+The certificate panel supports Cloudflare DNS-01 for existing nodes. On Debian/Ubuntu, install the authenticator with \`sudo apt-get install python3-certbot-dns-cloudflare\`; \`hy2 web renewal\` attempts this automatically when apt is available. Create a Cloudflare API Token scoped to the relevant zone with **Zone / Zone / Read** and **Zone / DNS / Edit** permissions. Enter the token only in the authenticated certificate form. It is stored in \`/etc/letsencrypt/hy2-cloudflare/<domain>.ini\` with mode \`0600\`, in a directory with mode \`0700\`. The token is not returned by the API or included in Certbot command-line arguments. Certbot's renewal configuration reuses the DNS authenticator and credentials file, and the existing deploy hook handles post-renewal node validation and restarts. DNS-01 does not require inbound TCP 80. The token remains on the VPS to permit unattended renewal; revoke it in Cloudflare if it is no longer needed.

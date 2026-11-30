@@ -297,6 +297,10 @@ install_cert_renewal(){
   local install_root="/usr/local/lib/hy2-manager-v2/lib" certbot_bin
   certbot_bin="$(command -v certbot || true)"
   [[ -n "$certbot_bin" ]] || { warn "未检测到 Certbot；安装 certbot 后运行 hy2 web renewal 启用自动续期。"; return 0; }
+  if command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y python3-certbot-dns-cloudflare >/dev/null || warn "Cloudflare DNS 插件安装失败；请安装 python3-certbot-dns-cloudflare 后再使用 DNS-01。"
+  fi
+  install -d -m 0700 /etc/letsencrypt/hy2-cloudflare
   install -d -m 0755 "$install_root" /etc/letsencrypt/renewal-hooks/deploy /var/log
   if [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]]; then
     install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" "$install_root/cert_renew_hook.py"

@@ -298,6 +298,33 @@ class WebAPIIntegrationTests(unittest.TestCase):
 
 
 
+
+    def test_cloudflare_dns01_endpoint_requires_authentication(self):
+        status, _ = self.request("/api/certificates/issue-dns01", method="POST",
+            body={"node":"edge","domain":"node.example.com","email":"a@example.com",
+                  "cloudflare_api_token":"A"*40}, auth=False)
+        self.assertEqual(status, 401)
+
+    def test_cloudflare_dns01_endpoint_never_returns_token(self):
+        config = self.root / "node-config.yaml"
+        config.write_text(yaml.safe_dump({"tls":{"sni":"node.example.com","cert":"/old/cert","key":"/old/key"}}), encoding="utf-8")
+        token = "A" * 40
+        with (
+            mock.patch.object(WEB, "node_ids", return_value=["edge"]),
+            mock.patch.object(WEB, "node_config", return_value=config),
+            mock.patch.object(WEB, "node_metadata", return_value={"domain":"node.example.com"}),
+            mock.patch.object(WEB, "issue_acme_certificate_dns01", return_value={"domain":"node.example.com","cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem","key":"/etc/letsencrypt/live/node.example.com/privkey.pem","message":"ok"}) as issue,
+            mock.patch.object(WEB, "node_lifecycle_lock"),
+            mock.patch.object(WEB, "run", return_value=subprocess.CompletedProcess([],0,"active","")),
+        ):
+            status, payload = self.request("/api/certificates/issue-dns01", method="POST",
+                body={"node":"edge","domain":"node.example.com","email":"a@example.com","cloudflare_api_token":token})
+        self.assertEqual(status, 200)
+        self.assertNotIn(token, json.dumps(payload))
+        issue.assert_called_once_with("node.example.com", "a@example.com", token)
+        updated = yaml.safe_load(config.read_text(encoding="utf-8"))
+        self.assertEqual(updated["tls"]["cert"], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+
     def test_acme_issue_endpoint_requires_authentication(self):
         status, _ = self.request("/api/certificates/issue", method="POST",
                                  body={"node":"edge","domain":"node.example.com","email":"a@example.com"},
