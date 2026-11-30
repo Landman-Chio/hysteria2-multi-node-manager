@@ -4,6 +4,10 @@ import argparse, base64, contextlib, hashlib, hmac, ipaddress, json, os, re, shu
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+import sys
+_module_dir = str(Path(__file__).resolve().parent)
+if _module_dir not in sys.path: sys.path.insert(0, _module_dir)
+from certificates import inspect_certificate_pair
 import yaml
 
 BASE=Path("/etc/hysteria2-hop")
@@ -200,7 +204,7 @@ def _update_node_unlocked(data):
     cert=data.get("cert","").strip();key=data.get("key","").strip()
     if cert or key:
         cert=cert or doc.get("tls",{}).get("cert","");key=key or doc.get("tls",{}).get("key","")
-        if not Path(cert).is_file() or not Path(key).is_file(): raise ValueError("新的证书或私钥路径无效")
+        inspect_certificate_pair(cert,key,meta["domain"])
         doc.setdefault("tls",{}).update(cert=cert,key=key)
     auth=data.get("auth","").strip()
     if auth:
@@ -275,8 +279,10 @@ def _create_node_unlocked(data):
             if m and not (end<int(m.group(1)) or start>int(m.group(2))): raise ValueError("端口范围与节点 "+existing+" 冲突")
         except ValueError: raise
         except Exception: pass
-    cert=Path(data.get("cert",""));key=Path(data.get("key",""))
-    if not cert.is_absolute() or not key.is_absolute() or not cert.is_file() or not key.is_file(): raise ValueError("证书和私钥必须是已存在的绝对路径")
+    cert_value=data.get("cert","").strip();key_value=data.get("key","").strip()
+    cert=Path(cert_value);key=Path(key_value)
+    if not cert.is_absolute() or not key.is_absolute(): raise ValueError("证书和私钥必须使用绝对路径")
+    inspect_certificate_pair(cert_value,key_value,domain)
     outbound_id=data.get("outbound","")
     if outbound_id and not valid_outbound_id(outbound_id): raise ValueError("出口 ID 无效")
     if outbound_id and not (OUTBOUND_DIR/(outbound_id+".yaml")).is_file(): raise ValueError("指定的出口配置不存在")
