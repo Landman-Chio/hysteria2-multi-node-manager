@@ -325,7 +325,6 @@ def node_lifecycle_lock():
 
 
 def _create_node_unlocked(data):
-    if not HY_BIN.is_file(): raise ValueError("未找到 Hysteria 核心，请先通过终端安装核心")
     nid=data.get("id","").strip()
     if not valid_node_id(nid): raise ValueError("节点 ID 无效；支持中文、斜杠、小数点、横杠和下划线，不能含空路径段")
     dest=node_dir(nid)
@@ -341,6 +340,8 @@ def _create_node_unlocked(data):
         raise ValueError("域名格式无效")
     if cloudflare_api_token and not acme_email:
         raise ValueError("Cloudflare DNS-01 需要 Let’s Encrypt 联系邮箱")
+    if not HY_BIN.is_file():
+        raise ValueError("未找到 Hysteria 核心，请先通过终端安装核心")
     start=int(data.get("start",0));end=int(data.get("end",0))
     if not (1024<=start<end<=65535): raise ValueError("端口范围无效")
     for existing in node_ids():
