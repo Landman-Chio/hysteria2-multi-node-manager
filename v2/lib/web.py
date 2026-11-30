@@ -158,7 +158,7 @@ def node_metadata(node):
             m=re.match(r"^(DOMAIN|PORT_RANGE)=(.*)$",line)
             if m:
                 try: values[m.group(1)]=shlex.split(m.group(2))[0]
-                except Exception: values[m.group(1)]=m.group(2).strip("'\\"")
+                except Exception: values[m.group(1)] = m.group(2).strip("'").strip('\"')
     port=values.get("PORT_RANGE","")
     m=re.fullmatch(r"(\d+)-(\d+)",port)
     if not values.get("DOMAIN") or not m: raise ValueError("该旧节点缺少可编辑元数据；请先在终端管理中重新保存节点信息")
