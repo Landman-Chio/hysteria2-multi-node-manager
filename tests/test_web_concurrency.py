@@ -114,5 +114,36 @@ class NodeCreationConcurrencyTests(unittest.TestCase):
         self.assertEqual(len(list(self.nodes.glob("*/config.yaml"))), 1)
 
 
+
+    def test_node_lifecycle_mutations_share_one_lock(self):
+        state = {"active": 0, "overlap": False}
+        guard = threading.Lock()
+
+        def work(*args):
+            with guard:
+                state["active"] += 1
+                if state["active"] > 1:
+                    state["overlap"] = True
+            threading.Event().wait(0.05)
+            with guard:
+                state["active"] -= 1
+            return {"ok": True}
+
+        operations = [
+            lambda: WEB.create_node(self.data("life-create", 33000, 33100)),
+            lambda: WEB.update_node({"id": "life-update"}),
+            lambda: WEB.assign_outbound("life-assign", "edge"),
+            lambda: WEB.delete_node("life-delete"),
+        ]
+        with mock.patch.object(WEB, "_create_node_unlocked", side_effect=work), \\
+             mock.patch.object(WEB, "_update_node_unlocked", side_effect=work), \\
+             mock.patch.object(WEB, "_assign_outbound_unlocked", side_effect=work), \\
+             mock.patch.object(WEB, "_delete_node_unlocked", side_effect=work):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda operation: operation(), operations))
+
+        self.assertEqual(results, [{"ok": True}] * 4)
+        self.assertFalse(state["overlap"], "node mutations must be serialized")
+
 if __name__ == "__main__":
     unittest.main()

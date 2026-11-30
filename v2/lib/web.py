@@ -191,7 +191,7 @@ def sync_client_assets(node,meta,doc):
             run(["qrencode","-o",str(qr/name),"-s","8","-m","2",value],10)
             if (qr/name).is_file(): os.chmod(qr/name,0o600)
     return uri
-def update_node(data):
+def _update_node_unlocked(data):
     node=data.get("id","")
     if node=="main" or node not in node_ids(): raise ValueError("只能编辑已创建的附加节点")
     folder=node_dir(node);meta=node_metadata(node);cfg=node_config(node)
@@ -231,8 +231,8 @@ def update_node(data):
     return {"message":"节点参数已更新；客户端配置和分享链接已重新生成。旧配置备份："+str(dest),"share_uri":uri}
 
 @contextlib.contextmanager
-def node_creation_lock():
-    """Serialize node creation across threads and processes."""
+def node_lifecycle_lock():
+    """Serialize node lifecycle mutations across threads and processes."""
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock_path = STATE / "node-create.lock"
     lock_path.touch(exist_ok=True)
@@ -326,7 +326,7 @@ def create_node(data):
         return _create_node_unlocked(data)
 
 
-def assign_outbound(node,oid):
+def _assign_outbound_unlocked(node,oid):
     if node not in node_ids(): raise ValueError("节点不存在")
     if oid and not valid_outbound_id(oid): raise ValueError("出口 ID 无效")
     if oid and not (OUTBOUND_DIR/(oid+".yaml")).is_file(): raise ValueError("出口配置不存在")
@@ -349,7 +349,7 @@ def assign_outbound(node,oid):
         shutil.copy2(backup,cfg)
         run(["systemctl","restart",node_service(node)],30)
         raise
-def delete_node(node):
+def _delete_node_unlocked(node):
     if node=="main": raise ValueError("主节点不能通过网页删除")
     if node not in node_ids(): raise ValueError("节点不存在")
     folder=node_dir(node)
@@ -357,11 +357,27 @@ def delete_node(node):
     svc=node_service(node)
     p=run(["systemctl","disable","--now",svc],30)
     if p.returncode and "not loaded" not in (p.stderr+p.stdout).lower(): raise RuntimeError(p.stderr.strip() or "停止节点失败；备份保留在 "+str(dest))
-    unit=Path("/etc/systemd/system")/(svc+".service")
+    unit=SYSTEMD_DIR/(svc+".service")
     if unit.exists(): unit.unlink()
     shutil.rmtree(folder)
     run(["systemctl","daemon-reload"])
     return "节点已删除，删除前备份："+str(dest)+"。请手动检查 UFW 和云安全组规则。"
+
+def update_node(data):
+    with node_lifecycle_lock():
+        return _update_node_unlocked(data)
+
+
+def assign_outbound(node, oid):
+    with node_lifecycle_lock():
+        return _assign_outbound_unlocked(node, oid)
+
+
+def delete_node(node):
+    with node_lifecycle_lock():
+        return _delete_node_unlocked(node)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version="HY2Manager/0.2"
     def log_message(self,fmt,*args): print("%s - %s"%(self.client_address[0],fmt%args),flush=True)
