@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# Hysteria 2 Multi-Node Manager v2.0.0
+set -Eeuo pipefail
+SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+V2_ROOT="$SELF_DIR/v2"
+if [[ ! -d "$V2_ROOT/lib" ]]; then
+  V2_ROOT="/usr/local/lib/hy2-manager-v2"
+  install -d -m 0755 "$V2_ROOT/lib"
+  RAW_BASE="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/feature/v2.0.0-multi-node-manager"
+  for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
+    curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
+  done
+  for helper in config.py node.py; do
+    curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
+  done
+  chmod 0644 "$V2_ROOT/lib/"*
+fi
+source "$V2_ROOT/lib/common.sh"
+source "$V2_ROOT/lib/outbound.sh"
+source "$V2_ROOT/lib/routing.sh"
+source "$V2_ROOT/lib/health.sh"
+source "$V2_ROOT/lib/migrate.sh"
+
+install_manager(){
+  need_root
+  local target="/usr/local/sbin/hy2-manager" legacy="/usr/local/sbin/hy2-manager-v1.5"
+  local source_path="$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh"
+  if [[ -f "$target" && ! "$target" -ef "$0" ]]; then cp -a "$target" "$target.bak.$(date +%Y%m%d-%H%M%S)"; fi
+  if [[ ! -e "$legacy" ]]; then
+    local legacy_tmp
+    legacy_tmp="$(mktemp)"
+    if [[ -f "$source_path" ]]; then cp "$source_path" "$legacy_tmp"; else
+      curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"
+    fi
+    sed -i 's#MANAGER="/usr/local/sbin/hy2-manager"#MANAGER="/usr/local/sbin/hy2-manager-v1.5"#; s#COMMAND="/usr/local/bin/hy2"#COMMAND="/usr/local/bin/hy2-v1.5"#' "$legacy_tmp"
+    install -m 0755 "$legacy_tmp" "$legacy"
+    rm -f "$legacy_tmp"
+    ln -sfn "$legacy" /usr/local/bin/hy2-v1.5
+  fi
+  install -d -m 0755 "$V2_ROOT"
+  if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then cp -a "$SELF_DIR/v2/." "$V2_ROOT/"; fi
+  install -m 0755 "$0" "$target"
+  ln -sfn "$target" /usr/local/bin/hy2
+  info "v2 管理器已安装；旧版入口保留为 hy2-manager-v1.5"
+}
+write_unit(){
+  local id="$1" cfg svc unit
+  cfg="$(node_config "$id")"; svc="$(node_service "$id")"; unit="/etc/systemd/system/$svc.service"
+  cat > "$unit" <<EOF
+[Unit]
+Description=Hysteria 2 Managed Node ($id)
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+User=root
+ExecStart=$HY_BIN server -c $cfg
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 "$unit"; systemctl daemon-reload; systemctl enable "$svc" >/dev/null
+}
+new_node(){
+  need_root; ensure_layout
+  [[ -x "$HY_BIN" ]] || die "未安装 Hysteria 核心；请先通过旧版菜单安装"
+  local id domain cert key range start end auth outid outtmp dir svc uri obfs_mode obfs_pass masq_mode masq_value web_dir obfs_query
+  read -r -p "节点 ID（如 hk2）: " id
+  valid_id "$id" || die "节点 ID 格式无效"
+  dir="$(node_path "$id")"; [[ ! -e "$dir" ]] || die "节点已存在"
+  read -r -p "节点域名/SNI: " domain
+  [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || die "域名格式无效"
+  read -r -p "证书 fullchain.pem 路径: " cert
+  read -r -p "私钥 privkey.pem 路径: " key
+  [[ -f "$cert" && -f "$key" && "$cert" == /* && "$key" == /* ]] || die "证书或私钥文件无效"
+  read -r -p "UDP 端口跳跃范围（如 30000-30100）: " range
+  [[ "$range" =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] || die "端口范围格式错误"
+  start=$((10#${BASH_REMATCH[1]})); end=$((10#${BASH_REMATCH[2]}))
+  (( start >= 1024 && end <= 65535 && start < end )) || die "端口范围无效"
+  local other cfg other_range
+  while IFS= read -r other; do
+    cfg="$(node_config "$other")"
+    other_range="$(python3 "$V2_ROOT/lib/config.py" listen "$cfg" 2>/dev/null | grep -oE '[0-9]+-[0-9]+' | head -n1 || true)"
+    if [[ "$other_range" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+      local os=$((10#${BASH_REMATCH[1]})) oe=$((10#${BASH_REMATCH[2]}))
+      (( end < os || start > oe )) || die "端口范围与节点 $other 冲突：$other_range"
+    fi
+  done < <(list_nodes)
+  echo "Salamander 混淆：1) 关闭 2) 开启"
+  read -r -p "选择 [1-2]: " obfs_mode
+  obfs_pass=""
+  if [[ "$obfs_mode" == 2 ]]; then obfs_pass="$(openssl rand -hex 24)"; elif [[ "$obfs_mode" != 1 ]]; then die "混淆选项无效"; fi
+  echo "伪装响应：1) HTTPS 反向代理 2) 本地静态网页 3) 自定义文本 4) 不配置"
+  read -r -p "选择 [1-4]: " masq_mode
+  masq_value=""
+  case "$masq_mode" in
+    1) read -r -p "伪装目标 HTTPS URL: " masq_value; [[ "$masq_value" =~ ^https://[^[:space:]]+$ ]] || die "伪装 URL 无效" ;;
+    2) read -r -p "静态网页标题: " masq_value ;;
+    3) read -r -p "伪装返回文本: " masq_value ;;
+    4) ;;
+    *) die "伪装选项无效" ;;
+  esac
+  web_dir="$dir/www"
+  read -r -p "出口配置 ID（留空使用本机默认直连）: " outid
+  outtmp="$(mktemp)"
+  if [[ -n "$outid" ]]; then
+    valid_id "$outid" || die "出口 ID 无效"
+    [[ -s "$OUTBOUND_DIR/$outid.yaml" ]] || die "出口不存在"
+    cp "$OUTBOUND_DIR/$outid.yaml" "$outtmp"
+  else
+    python3 "$V2_ROOT/lib/config.py" outbound-write default direct "" "" "" > "$outtmp"
+  fi
+  auth="$(openssl rand -hex 24)"
+  mkdir -p "$dir"; chmod 0700 "$dir"
+  python3 "$V2_ROOT/lib/node.py" "$(node_config "$id")" "$domain" "$start" "$end" "$cert" "$key" "$auth" "$outtmp" "$obfs_pass" "$([[ "$masq_mode" == 1 ]] && echo proxy || ([[ "$masq_mode" == 2 ]] && echo file || ([[ "$masq_mode" == 3 ]] && echo string || echo none)))" "$masq_value" "$web_dir"
+  rm -f "$outtmp"
+  printf 'NODE_ID=%q\nDOMAIN=%q\nPORT_RANGE=%q\n' "$id" "$domain" "$range" > "$dir/node.env"; chmod 0600 "$dir/node.env"
+  write_unit "$id"; svc="$(node_service "$id")"
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow "$start:$end/udp" comment "Hysteria2 $id" || warn "UFW 规则添加失败"; fi
+  systemctl restart "$svc"; sleep 2
+  if ! service_active "$id"; then journalctl -u "$svc" -n 60 --no-pager || true; die "节点启动失败；配置保留在 $dir"; fi
+  mkdir -p "$dir/links" "$dir/qr"
+  obfs_query=""
+  if [[ -n "$obfs_pass" ]]; then
+    obfs_query="&obfs=salamander&obfs-password=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$obfs_pass")"
+  fi
+  uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0$obfs_query#$id"
+  sr_uri="hysteria2://$auth@$domain:$start-$end/?sni=$domain&insecure=0$obfs_query#$id"
+  printf '%s\n' "$uri" > "$dir/links/v2rayng.txt"
+  printf '%s\n' "$uri" > "$dir/links/v2rayn.txt"
+  printf '%s\n' "$sr_uri" > "$dir/links/shadowrocket.txt"
+  chmod 0600 "$dir/links/"*.txt
+  {
+    printf 'server: "%s:%s-%s"\n' "$domain" "$start" "$end"
+    printf 'auth: "%s"\n' "$auth"
+    printf 'tls:\n  sni: "%s"\n  insecure: false\n' "$domain"
+    if [[ -n "$obfs_pass" ]]; then printf 'obfs:\n  type: salamander\n  salamander:\n    password: "%s"\n' "$obfs_pass"; fi
+    printf 'transport:\n  udp:\n    hopInterval: 30s\n'
+    printf 'socks5:\n  listen: 127.0.0.1:1080\n'
+  } > "$dir/client.yaml"
+  chmod 0600 "$dir/client.yaml"
+  if command -v qrencode >/dev/null 2>&1; then
+    qrencode -o "$dir/qr/v2rayng.png" -s 8 -m 2 "$uri"
+    qrencode -o "$dir/qr/v2rayn.png" -s 8 -m 2 "$uri"
+    qrencode -o "$dir/qr/shadowrocket.png" -s 8 -m 2 "$sr_uri"
+    chmod 0600 "$dir/qr/"*.png
+  fi
+  info "节点 $id 已创建并启动；分享链接：$dir/links/v2rayng.txt"
+  warn "请在云安全组放行 UDP $start-$end。"
+}
+select_node(){ local id; read -r -p "节点 ID（main 为旧主节点）: " id; require_node "$id"; printf '%s' "$id"; }
+show_nodes(){
+  local id svc
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    svc="$(node_service "$id")"
+    if systemctl is-active --quiet "$svc"; then printf '[运行中] %-16s %s\n' "$id" "$svc"; else printf '[已停止] %-16s %s\n' "$id" "$svc"; fi
+  done < <(list_nodes)
+}
+node_actions(){
+  local id svc choice
+  id="$(select_node)"; svc="$(node_service "$id")"
+  echo "1) 状态诊断  2) 重启  3) 自动修复  4) 查看日志  5) 分配出口  6) 添加 ACL 规则  7) 删除节点"
+  read -r -p "选择: " choice
+  case "$choice" in
+    1) node_health "$id" || true ;;
+    2) systemctl restart "$svc"; systemctl --no-pager --full status "$svc" || true ;;
+    3) repair_node "$id" ;;
+    4) journalctl -u "$svc" -n 100 --no-pager ;;
+    5) assign_outbound "$id" ;;
+    6) edit_routes "$id" ;;
+    7)
+      [[ "$id" != main ]] || die "主节点不能通过 v2 菜单删除，请使用旧版卸载流程"
+      local confirm
+      read -r -p "确认删除节点 $id？输入 DELETE-$id: " confirm
+      [[ "$confirm" == "DELETE-$id" ]] || { info "已取消"; return; }
+      systemctl disable --now "$svc" 2>/dev/null || true
+      rm -f "/etc/systemd/system/$svc.service"
+      systemctl daemon-reload
+      rm -rf "$(node_path "$id")"
+      info "节点 $id 已删除；其他节点未修改。请手动检查云安全组和 UFW 规则。"
+      ;;
+    *) warn "无效选项" ;;
+  esac
+}
+backup_all(){
+  local stamp dest
+  ensure_layout; stamp="$(date +%Y%m%d-%H%M%S)"; dest="$BACKUP_DIR/full-$stamp"
+  install -d -m 0700 "$dest"; cp -a "$LEGACY_BASE/." "$dest/"
+  tar -czf "$dest.tar.gz" -C "$BACKUP_DIR" "full-$stamp"; chmod 0600 "$dest.tar.gz"; rm -rf "$dest"
+  info "全量备份：$dest.tar.gz"
+}
+update_core(){
+  need_root
+  [[ -x "$HY_BIN" ]] || die "未找到 Hysteria 核心：$HY_BIN；请先通过 v1.5.0 兼容菜单安装"
+  local arch asset tmp id svc old
+  case "$(uname -m)" in x86_64|amd64) asset=hysteria-linux-amd64 ;; aarch64|arm64) asset=hysteria-linux-arm64 ;; *) die "不支持的 CPU 架构" ;; esac
+  tmp="$(mktemp)"
+  curl -fL --retry 3 --connect-timeout 15 "https://github.com/apernet/hysteria/releases/latest/download/$asset" -o "$tmp"
+  install -m 0755 "$tmp" "$HY_BIN.new"; rm -f "$tmp"; "$HY_BIN.new" version
+  cp -a "$HY_BIN" "$HY_BIN.bak.$(date +%Y%m%d-%H%M%S)"; mv -f "$HY_BIN.new" "$HY_BIN"
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    svc="$(node_service "$id")"; systemctl restart "$svc" || true; sleep 1
+    if ! systemctl is-active --quiet "$svc"; then
+      warn "节点 $id 更新后未启动；恢复核心二进制"
+      old="$(ls -1t "$HY_BIN".bak.* 2>/dev/null | head -n1)"
+      [[ -z "$old" ]] || cp -a "$old" "$HY_BIN"
+      while IFS= read -r rollback_id; do
+        [[ -n "$rollback_id" ]] || continue
+        systemctl restart "$(node_service "$rollback_id")" || true
+      done < <(list_nodes)
+      die "核心更新回滚；已尝试重启全部节点，请逐个检查状态"
+    fi
+  done < <(list_nodes)
+  info "核心更新完成"
+}
+legacy_menu(){
+  if [[ -x /usr/local/sbin/hy2-manager-v1.5 ]]; then /usr/local/sbin/hy2-manager-v1.5
+  else
+    local legacy_tmp
+    legacy_tmp="$(mktemp)"
+    if [[ -f "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh" ]]; then
+      cp "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh" "$legacy_tmp"
+    elif ! curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"; then
+      warn "无法下载 v1.5.0 兼容入口"; rm -f "$legacy_tmp"; return 1
+    fi
+    sed -i 's#MANAGER="/usr/local/sbin/hy2-manager"#MANAGER="/usr/local/sbin/hy2-manager-v1.5"#; s#COMMAND="/usr/local/bin/hy2"#COMMAND="/usr/local/bin/hy2-v1.5"#' "$legacy_tmp"
+    install -m 0755 "$legacy_tmp" /usr/local/sbin/hy2-manager-v1.5
+    ln -sfn /usr/local/sbin/hy2-manager-v1.5 /usr/local/bin/hy2-v1.5
+    rm -f "$legacy_tmp"
+    /usr/local/sbin/hy2-manager-v1.5
+  fi
+}
+menu(){
+  need_root; ensure_layout
+  if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+    command -v apt-get >/dev/null 2>&1 || die "缺少 PyYAML，请安装 python3-yaml"
+    apt-get update -y && apt-get install -y python3-yaml
+  fi
+  echo "=================================================="
+  echo " Hysteria 2 Multi-Node Manager v$V2_VERSION"
+  echo "=================================================="
+  echo "1) 迁移/扫描 v1.5.0 旧节点（不停止服务）"
+  echo "2) 查看所有节点"
+  echo "3) 新增节点"
+  echo "4) 节点诊断/管理"
+  echo "5) 出口管理（添加/查看）"
+  echo "6) 全量备份"
+  echo "7) 更新 Hysteria 核心"
+  echo "8) 打开 v1.5.0 兼容菜单（证书/伪装/二维码等原功能）"
+  echo "9) 安装 v2 管理命令"
+  echo "0) 退出"
+  local c
+  read -r -p "请选择 [0-9]: " c
+  case "$c" in
+    1) migrate_v15 ;;
+    2) show_nodes ;;
+    3) new_node ;;
+    4) node_actions ;;
+    5) echo "1) 添加出口 2) 查看出口"; read -r -p "选择: " c; if [[ "$c" == 1 ]]; then add_outbound_profile; else list_outbounds; fi ;;
+    6) backup_all ;;
+    7) update_core ;;
+    8) legacy_menu ;;
+    9) install_manager ;;
+    0) exit 0 ;;
+    *) die "无效选项" ;;
+  esac
+}
+menu
