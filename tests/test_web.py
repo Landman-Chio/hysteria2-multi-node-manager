@@ -118,8 +118,8 @@ class WebPanelValidationTests(unittest.TestCase):
             self.assertEqual(result["id"], "edge-acme")
             issue.assert_called_once_with("node.example.com", "admin@example.com")
             node_call = next(call for call in calls if len(call) > 1 and str(call[1]).endswith("node.py"))
-            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
-            self.assertEqual(node_call[7], "/etc/letsencrypt/live/node.example.com/privkey.pem")
+            self.assertEqual(node_call[6], str(Path("/etc/letsencrypt/live/node.example.com/fullchain.pem")))
+            self.assertEqual(node_call[7], str(Path("/etc/letsencrypt/live/node.example.com/privkey.pem")))
 
 if __name__ == "__main__":
     unittest.main()
