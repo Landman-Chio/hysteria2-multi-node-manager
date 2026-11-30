@@ -234,12 +234,12 @@ def update_node(data):
 def node_creation_lock():
     """Serialize node creation across threads and processes."""
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (STATE / "node-create.lock").open("a+b") as lock_file:
+    lock_path = STATE / "node-create.lock"
+    lock_path.touch(exist_ok=True)
+    with lock_path.open("r+b") as lock_file:
         if os.name == "nt":
             import msvcrt
-            lock_file.seek(0)
-            if not lock_file.read(1):
-                lock_file.seek(0)
+            if lock_file.seek(0, os.SEEK_END) == 0:
                 lock_file.write(bytes(1))
                 lock_file.flush()
             lock_file.seek(0)
