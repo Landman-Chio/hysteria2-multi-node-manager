@@ -313,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                 oid=data.get("id","")
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",oid): return self.send_json(400,{"error":"出口 ID 无效"})
                 for node in node_ids():
-                    if any(x.get("name")==oid for x in ((yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}).get("outbounds") or []) if isinstance(x,dict)):
+                    if any(x.get("name")==oid for x in (yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}).get("outbounds",[]) if isinstance(x,dict)):
                         return self.send_json(409,{"error":"出口仍被节点 "+node+" 引用，请先为该节点分配其他出口"})
                 target=OUTBOUND_DIR/(oid+".yaml")
                 if not target.is_file(): return self.send_json(404,{"error":"出口不存在"})

@@ -39,7 +39,7 @@ class WebPanelValidationTests(unittest.TestCase):
             WEB.make_outbound({"id":"bad","type":"http","url":"file:///etc/passwd"})
 
     def test_common_shell_id_mapping_matches_web_mapping(self):
-        command = 'source "$1"; valid_id "main" && valid_id "香港/节点-01" && [[ "$(node_slug "香港/节点-01")" == "'" + WEB.node_slug("香港/节点-01") + "'" ]] && [[ "$(node_service "香港/节点-01")" == "'" + WEB.node_service("香港/节点-01") + "'" ]]'
+        command = """source "$1"; valid_id "main" && valid_id "香港/节点-01" && test "$(node_slug "香港/节点-01")" = "{}" && test "$(node_service "香港/节点-01")" = "{}" """.format(WEB.node_slug("香港/节点-01"), WEB.node_service("香港/节点-01"))
         subprocess.run(["bash", "-c", command, "test", str(ROOT / "v2/lib/common.sh")], check=True)
 
 if __name__ == "__main__":
