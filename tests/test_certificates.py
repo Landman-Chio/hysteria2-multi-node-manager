@@ -1,173 +1,85 @@
-#!/usr/bin/env python3
-"""TLS certificate and private-key validation helpers for HY2 Manager."""
-import datetime
 import shutil
 import subprocess
-import socket
-import re
+import tempfile
+import unittest
+from unittest import mock
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "v2" / "lib"))
+from certificates import inspect_certificate_pair
 
 
-def _openssl(args, *, input_data=None, text_output=True):
-    binary = shutil.which("openssl")
-    if not binary:
-        raise RuntimeError("未找到 openssl；请先安装 OpenSSL 后再检查证书")
-    try:
-        return subprocess.run(
-            [binary, *args], input=input_data, capture_output=True,
-            text=(text_output if input_data is None else False), timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("执行 OpenSSL 失败：" + str(exc)) from exc
+@unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for certificate tests")
+class CertificateValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.key = self.root / "key.pem"
+        self.cert = self.root / "fullchain.pem"
+        subprocess.run([
+            shutil.which("openssl"), "req", "-x509", "-newkey", "rsa:2048",
+            "-nodes", "-keyout", str(self.key), "-out", str(self.cert),
+            "-days", "3", "-subj", "/CN=node.example.com",
+            "-addext", "subjectAltName=DNS:node.example.com",
+        ], check=True, capture_output=True, text=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_valid_pair_reports_metadata(self):
+        result = inspect_certificate_pair(str(self.cert), str(self.key), "node.example.com")
+        self.assertEqual(result["status"], "valid")
+        self.assertGreaterEqual(result["days_left"], 1)
+        self.assertIn("node.example.com", result["subject"])
+
+    def test_hostname_mismatch_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "域名匹配"):
+            inspect_certificate_pair(str(self.cert), str(self.key), "wrong.example.com")
+
+    def test_private_key_mismatch_is_rejected(self):
+        other_key = self.root / "other-key.pem"
+        subprocess.run([shutil.which("openssl"), "genrsa", "-out", str(other_key), "2048"],
+                       check=True, capture_output=True, text=True)
+        with self.assertRaisesRegex(ValueError, "不匹配"):
+            inspect_certificate_pair(str(self.cert), str(other_key), "node.example.com")
+
+    def test_missing_files_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "不存在"):
+            inspect_certificate_pair(str(self.root / "missing.pem"), str(self.key), "node.example.com")
+
+    def test_relative_paths_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "绝对路径"):
+            inspect_certificate_pair("cert.pem", "key.pem", "node.example.com")
+
+    def test_acme_input_validation_normalizes_idn(self):
+        from certificates import validate_acme_inputs
+        domain, email = validate_acme_inputs("例子.测试", " admin@example.com ")
+        self.assertTrue(domain.startswith("xn--"))
+        self.assertIn(".xn--", domain)
+        self.assertEqual(email, "admin@example.com")
+
+    def test_acme_preflight_reports_dns_failure_without_certbot(self):
+        from certificates import acme_preflight
+        with self.assertRaisesRegex(RuntimeError, "DNS 解析失败"):
+            acme_preflight("node.example.com", "a@example.com",
+                           resolver=lambda *a, **k: (_ for _ in ()).throw(OSError("NXDOMAIN")))
+
+    def test_acme_issue_uses_standalone_http01_and_verifies_files(self):
+        from certificates import issue_acme_certificate
+        calls = []
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 0, "", "")
+        with mock.patch("certificates.shutil.which", return_value="/usr/bin/certbot"), \
+             mock.patch("certificates.Path.is_file", return_value=True), \
+             mock.patch("certificates.inspect_certificate_pair", return_value={"status":"valid"}):
+            result = issue_acme_certificate("node.example.com", "a@example.com",
+                runner=runner, preflight=lambda d,e: {"domain":d})
+        self.assertIn("--standalone", calls[0][0])
+        self.assertIn("--preferred-challenges", calls[0][0])
+        self.assertEqual(result["domain"], "node.example.com")
 
 
-def _output(result, action):
-    if result.returncode:
-        detail = result.stderr or result.stdout or "未知错误"
-        if isinstance(detail, bytes):
-            detail = detail.decode("utf-8", "replace")
-        raise ValueError(action + "失败：" + str(detail).strip())
-    return result.stdout
-
-
-def inspect_certificate_pair(cert_path, key_path, domain, metadata_only=False):
-    """Validate certificate dates, hostname and public/private key correspondence."""
-    cert = Path(str(cert_path)).expanduser()
-    key = Path(str(key_path)).expanduser()
-    if not cert.is_absolute() or not key.is_absolute():
-        raise ValueError("证书和私钥必须使用绝对路径")
-    if not cert.is_file() or not key.is_file():
-        raise ValueError("证书或私钥文件不存在，或不可读取")
-    if not domain or not isinstance(domain, str):
-        raise ValueError("节点域名不能为空")
-
-    details = _output(_openssl([
-        "x509", "-in", str(cert), "-noout", "-subject", "-issuer",
-        "-startdate", "-enddate",
-    ]), "读取证书")
-    fields = {}
-    for line in details.splitlines():
-        if "=" in line:
-            name, value = line.split("=", 1)
-            fields[name.strip()] = value.strip()
-
-    def parse_date(value, label):
-        try:
-            return datetime.datetime.strptime(value, "%b %d %H:%M:%S %Y %Z").replace(
-                tzinfo=datetime.timezone.utc
-            )
-        except (TypeError, ValueError) as exc:
-            raise ValueError("无法解析证书" + label + "时间") from exc
-
-    now = datetime.datetime.now(datetime.timezone.utc)
-    not_before = parse_date(fields.get("notBefore"), "生效")
-    not_after = parse_date(fields.get("notAfter"), "到期")
-    if now < not_before:
-        raise ValueError("证书尚未生效：" + fields.get("notBefore", ""))
-    if now >= not_after:
-        raise ValueError("证书已过期：" + fields.get("notAfter", ""))
-
-    host_check = _openssl([
-        "x509", "-in", str(cert), "-noout", "-checkhost", domain,
-    ])
-    _output(host_check, "证书域名匹配检查")
-
-    cert_public_pem = _output(_openssl([
-        "x509", "-in", str(cert), "-pubkey", "-noout",
-    ]), "读取证书公钥")
-    cert_public_der = _output(_openssl(
-        ["pkey", "-pubin", "-outform", "DER"],
-        input_data=cert_public_pem.encode("ascii"),
-    ), "解析证书公钥")
-    key_public_der = _output(_openssl([
-        "pkey", "-in", str(key), "-pubout", "-outform", "DER",
-    ], text_output=False), "读取私钥公钥")
-    if cert_public_der != key_public_der:
-        raise ValueError("证书与私钥不匹配")
-
-    return {
-        "status": "valid",
-        "subject": fields.get("subject", ""),
-        "issuer": fields.get("issuer", ""),
-        "not_before": fields.get("notBefore", ""),
-        "not_after": fields.get("notAfter", ""),
-        "days_left": max(0, (not_after - now).days),
-        "domain": domain,
-    }
-
-
-
-def validate_acme_inputs(domain, email):
-    """Normalize and validate an HTTP-01 certificate request."""
-    if not isinstance(domain, str) or not isinstance(email, str):
-        raise ValueError("域名和邮箱必须是文本")
-    domain = domain.strip().rstrip(".").lower()
-    email = email.strip()
-    try:
-        ascii_domain = domain.encode("idna").decode("ascii")
-    except UnicodeError as exc:
-        raise ValueError("域名格式无效") from exc
-    if len(ascii_domain) > 253 or not re.fullmatch(
-        r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
-        ascii_domain,
-    ):
-        raise ValueError("域名格式无效；请输入完整主机名，例如 node.example.com")
-    if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
-        raise ValueError("联系邮箱格式无效")
-    return ascii_domain, email
-
-
-def acme_preflight(domain, email, *, check_port=True, resolver=None, socket_factory=None):
-    """Check DNS and local TCP/80 availability without changing host services."""
-    domain, email = validate_acme_inputs(domain, email)
-    resolver = resolver or socket.getaddrinfo
-    try:
-        answers = resolver(domain, 80, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise RuntimeError("域名 DNS 解析失败；请先添加 A/AAAA 记录并等待生效：" + str(exc)) from exc
-    addresses = sorted({item[4][0] for item in answers if item and item[4]})
-    if not addresses:
-        raise RuntimeError("域名没有可用的 A/AAAA 解析记录")
-    if check_port:
-        factory = socket_factory or socket.socket
-        probe = factory(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(("0.0.0.0", 80))
-        except OSError as exc:
-            raise RuntimeError("本机 TCP 80 端口不可用或已被占用；未停止任何现有服务。请释放 80 端口后重试，或等待 Webroot/DNS-01 支持") from exc
-        finally:
-            probe.close()
-    return {"domain": domain, "email": email, "addresses": addresses,
-            "http01_ready_local": bool(check_port),
-            "warning": "本机预检无法证明公网 TCP 80 可达；请确认域名解析到本 VPS，且云安全组/防火墙放行 TCP 80。"}
-
-
-def issue_acme_certificate(domain, email, *, certbot=None, runner=None,
-                           preflight=None, timeout=300):
-    """Issue/renew a Let's Encrypt certificate using Certbot standalone HTTP-01."""
-    domain, email = validate_acme_inputs(domain, email)
-    certbot = certbot or shutil.which("certbot")
-    if not certbot:
-        raise RuntimeError("未找到 Certbot。请先在 VPS 安装 certbot（Debian/Ubuntu：apt install certbot）")
-    (preflight or acme_preflight)(domain, email)
-    runner = runner or subprocess.run
-    command = [
-        certbot, "certonly", "--standalone", "--preferred-challenges", "http",
-        "--non-interactive", "--agree-tos", "--keep-until-expiring",
-        "--email", email, "--cert-name", domain, "-d", domain,
-    ]
-    try:
-        result = runner(command, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("Certbot 执行失败或超时：" + str(exc)) from exc
-    if result.returncode:
-        detail = (result.stderr or result.stdout or "未知错误").strip()
-        raise RuntimeError("Let's Encrypt 证书申请失败：" + detail[-1200:])
-    live = Path("/etc/letsencrypt/live") / domain
-    cert_path, key_path = live / "fullchain.pem", live / "privkey.pem"
-    if not cert_path.is_file() or not key_path.is_file():
-        raise RuntimeError("Certbot 返回成功，但未找到预期证书文件：" + str(live))
-    inspect_certificate_pair(str(cert_path), str(key_path), domain)
-    return {"domain": domain, "cert": str(cert_path), "key": str(key_path),
-            "message": "证书已签发并通过域名、有效期和公私钥匹配验证"}
+if __name__ == "__main__":
+    unittest.main()
