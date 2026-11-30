@@ -90,7 +90,7 @@ class WebPanelValidationTests(unittest.TestCase):
                         "tls": {"cert": args[5], "key": args[6]},
                         "auth": {"password": args[7]},
                     }), encoding="utf-8")
-                if len(args) > 1 and args[1] == "outbound-write":
+                if len(args) > 1 and args[2] == "outbound-write":
                     return subprocess.CompletedProcess(args, 0, "type: direct\n", "")
                 if len(args) > 1 and args[1] == "is-active":
                     return subprocess.CompletedProcess(args, 0, "active\n", "")
@@ -118,8 +118,8 @@ class WebPanelValidationTests(unittest.TestCase):
             self.assertEqual(result["id"], "edge-acme")
             issue.assert_called_once_with("node.example.com", "admin@example.com")
             node_call = next(call for call in calls if len(call) > 1 and str(call[1]).endswith("node.py"))
-            self.assertEqual(node_call[5], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
-            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/privkey.pem")
+            self.assertEqual(node_call[6], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+            self.assertEqual(node_call[7], "/etc/letsencrypt/live/node.example.com/privkey.pem")
 
 if __name__ == "__main__":
     unittest.main()
