@@ -82,18 +82,24 @@ class WebFailureInjectionTests(unittest.TestCase):
 
     def test_update_restart_failure_restores_config_and_client_assets(self):
         calls = {"count": 0}
+        rollback_restarts = []
 
         def fail_first_restart(node, action):
             calls["count"] += 1
-            if calls["count"] == 1:
-                raise RuntimeError("injected systemd restart failure")
+            raise RuntimeError("injected systemd restart failure")
+
+        def record_systemd(args, timeout=20):
+            if args and args[:2] == ["systemctl", "restart"]:
+                rollback_restarts.append(list(args))
+            return self.run_without_systemd(args, timeout)
 
         with mock.patch.object(WEB, "service_action", side_effect=fail_first_restart), \
-             mock.patch.object(WEB, "run", side_effect=self.run_without_systemd):
+             mock.patch.object(WEB, "run", side_effect=record_systemd):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 WEB.update_node({"id": self.node_id, "auth": "replacement-password-123"})
 
-        self.assertEqual(calls["count"], 2, "rollback should attempt to restart the restored service")
+        self.assertEqual(calls["count"], 1)
+        self.assertEqual(len(rollback_restarts), 1, "rollback should restart the restored service")
         self.assertEqual(self.read_config(), self.original_config)
         self.assertEqual((self.folder / "client.yaml").read_text(encoding="utf-8"), "original-client-config\n")
         self.assertEqual((self.folder / "links/v2rayng.txt").read_text(encoding="utf-8"), "original-share-link\n")
