@@ -112,7 +112,7 @@ def validate_acme_inputs(domain, email):
         ascii_domain,
     ):
         raise ValueError("域名格式无效；请输入完整主机名，例如 node.example.com")
-    if len(email) > 254 or not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+    if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         raise ValueError("联系邮箱格式无效")
     return ascii_domain, email
 
