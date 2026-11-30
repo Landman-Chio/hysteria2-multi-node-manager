@@ -33,7 +33,8 @@ Keep the panel on localhost whenever possible. `hy2 web config` can configure an
 ## Web features in v2.2.0
 
 - Dashboard: node totals, active/stopped state, listener, and outbound assignment.
-- Node creation from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
+- Node creation and editing from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
+- Client YAML and share links are regenerated when creating/editing nodes; QR image files are generated when `qrencode` is installed.
 - Node start/stop/restart and recent journal logs.
 - Node deletion with a pre-delete directory backup. The main legacy node cannot be deleted from the web UI.
 - Outbound profile creation: SOCKS5/SOCKS5H, HTTP/HTTPS, and Direct with bind IPv4/IPv6/device.
@@ -54,7 +55,7 @@ The web service is independent from Hysteria node services. Restarting the panel
 
 ## Safety and current limitations
 
-The panel runs with root privileges to manage systemd and protected node configuration. Only give panel credentials to trusted administrators. Node deletion creates a backup, but firewall rules are not automatically removed; inspect UFW and cloud security groups after deleting a node. The panel does not yet provide QR/share-link generation, a full ACL editor, ACME issuance/renewal, or a dedicated account/session management screen. Use the terminal's legacy-compatible features for workflows not present in the panel.
+The panel runs with root privileges to manage systemd and protected node configuration. Only give panel credentials to trusted administrators. Node deletion creates a backup, but firewall rules are not automatically removed; inspect UFW and cloud security groups after deleting a node. The panel does not yet provide a browser-based QR image preview/download, a full ACL editor, ACME issuance/renewal, or a dedicated account/session management screen. Use the terminal's legacy-compatible features for workflows not present in the panel.
 
 CI checks Bash syntax, Python compilation, and unit tests. These checks do not replace a real VPS staging test. External UDP handshake, SOCKS5 UDP ASSOCIATE, and full firewall lifecycle testing remain outstanding. Back up existing configurations before updating a production VPS.
 

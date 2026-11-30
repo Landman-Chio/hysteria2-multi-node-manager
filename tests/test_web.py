@@ -1,6 +1,7 @@
 import importlib.util
 import subprocess
 import unittest
+import tempfile
 from pathlib import Path
 import yaml
 
@@ -37,6 +38,21 @@ class WebPanelValidationTests(unittest.TestCase):
     def test_http_outbound_builder_rejects_non_http_url(self):
         with self.assertRaises(ValueError):
             WEB.make_outbound({"id":"bad","type":"http","url":"file:///etc/passwd"})
+
+    def test_share_links_are_generated_with_encoded_node_id(self):
+        old_dir = WEB.NODE_DIR
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                WEB.NODE_DIR = Path(tmp) / "nodes"
+                node = "香港/节点.v2"
+                folder = WEB.node_dir(node)
+                folder.mkdir(parents=True)
+                uri = WEB.sync_client_assets(node, {"domain":"hy.example.com","start":30000,"end":30100}, {"auth":{"password":"a-secret-token"}})
+                self.assertIn("%E9%A6%99%E6%B8%AF%2F%E8%8A%82%E7%82%B9.v2", uri)
+                self.assertEqual((folder/"links/v2rayng.txt").read_text().strip(), uri)
+                self.assertTrue((folder/"client.yaml").is_file())
+        finally:
+            WEB.NODE_DIR = old_dir
 
     def test_common_shell_id_mapping_matches_web_mapping(self):
         command = """source "$1"; valid_id "main" && valid_id "香港/节点-01" && test "$(node_slug "香港/节点-01")" = "{}" && test "$(node_service "香港/节点-01")" = "{}" """.format(WEB.node_slug("香港/节点-01"), WEB.node_service("香港/节点-01"))

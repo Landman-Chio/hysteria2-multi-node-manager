@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HY2 Manager authenticated web control plane."""
-import argparse, base64, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time
+import argparse, base64, hashlib, hmac, ipaddress, json, os, re, shutil, subprocess, ssl, tempfile, time, shlex, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -52,13 +52,14 @@ HTML=r'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta nam
 async function api(path,method,body){let r=await fetch(path,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||('HTTP '+r.status));return d}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showOutFields(){let t=document.querySelector('#outType').value;for(let id of ['addrField','userField','passField','urlField','v4Field','v6Field','devField'])document.getElementById(id).style.display='none';if(t==='socks5'){for(let id of ['addrField','userField','passField'])document.getElementById(id).style.display='block'}else if(t==='http'){for(let id of ['urlField'])document.getElementById(id).style.display='block'}else{for(let id of ['v4Field','v6Field','devField'])document.getElementById(id).style.display='block'}}
-async function load(){try{let d=await api('/api/overview');document.querySelector('#total').textContent=d.nodes.length;document.querySelector('#running').textContent=d.nodes.filter(x=>x.active).length;document.querySelector('#stopped').textContent=d.nodes.filter(x=>!x.active).length;document.querySelector('#outbounds').textContent=d.outbounds.length;let sel=document.querySelector('#nodeOutbound');sel.innerHTML='<option value="">Direct（本机出口）</option>'+d.outbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.id)+' · '+esc(x.type)+'</option>').join('');document.querySelector('#nodes').innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td class="muted">'+esc(n.service)+'</td><td>'+esc(n.listen||'—')+'</td><td>'+esc(n.outbound||'Direct')+'</td><td><span class="pill '+(n.active?'':'off')+'">'+(n.active?'运行中':'已停止')+'</span></td><td><div class="actions"><button onclick="act(this.dataset.id,\'restart\')" data-id="'+esc(n.id)+'">重启</button><button class="secondary" onclick="act(this.dataset.id,\'start\')" data-id="'+esc(n.id)+'">启动</button><button class="danger" onclick="act(this.dataset.id,\'stop\')" data-id="'+esc(n.id)+'">停止</button><button class="secondary" onclick="logs(this.dataset.id)" data-id="'+esc(n.id)+'">日志</button><button class="secondary" onclick="assign(this.dataset.id)" data-id="'+esc(n.id)+'">分配出口</button><button class="danger" onclick="removeNode(this.dataset.id)" data-id="'+esc(n.id)+'">删除</button></div></td></tr>').join('')||'<tr><td colspan="6" class="empty">暂无节点</td></tr>';document.querySelector('#outboundsList').innerHTML=d.outbounds.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+esc(x.type)+'</td><td><button class="danger" onclick="removeOutbound(this.dataset.id)" data-id="'+esc(x.id)+'">删除</button></td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无出口</td></tr>';document.querySelector('#access').textContent='监听地址：'+d.web.host+':'+d.web.port+'；建议保持 127.0.0.1 并通过 SSH 隧道访问。'}catch(e){document.querySelector('#nodes').innerHTML='<tr><td colspan="6" class="empty">'+esc(e.message)+'</td></tr>'}}
+async function load(){try{let d=await api('/api/overview');document.querySelector('#total').textContent=d.nodes.length;document.querySelector('#running').textContent=d.nodes.filter(x=>x.active).length;document.querySelector('#stopped').textContent=d.nodes.filter(x=>!x.active).length;document.querySelector('#outbounds').textContent=d.outbounds.length;let sel=document.querySelector('#nodeOutbound');sel.innerHTML='<option value="">Direct（本机出口）</option>'+d.outbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.id)+' · '+esc(x.type)+'</option>').join('');document.querySelector('#nodes').innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td class="muted">'+esc(n.service)+'</td><td>'+esc(n.listen||'—')+'</td><td>'+esc(n.outbound||'Direct')+'</td><td><span class="pill '+(n.active?'':'off')+'">'+(n.active?'运行中':'已停止')+'</span></td><td><div class="actions"><button onclick="act(this.dataset.id,\'restart\')" data-id="'+esc(n.id)+'">重启</button><button class="secondary" onclick="act(this.dataset.id,\'start\')" data-id="'+esc(n.id)+'">启动</button><button class="danger" onclick="act(this.dataset.id,\'stop\')" data-id="'+esc(n.id)+'">停止</button><button class="secondary" onclick="logs(this.dataset.id)" data-id="'+esc(n.id)+'">日志</button><button class="secondary" onclick="assign(this.dataset.id)" data-id="'+esc(n.id)+'">分配出口</button><button class="secondary" onclick="editNode(this.dataset.id)" data-id="'+esc(n.id)+'">编辑</button><button class="danger" onclick="removeNode(this.dataset.id)" data-id="'+esc(n.id)+'">删除</button></div></td></tr>').join('')||'<tr><td colspan="6" class="empty">暂无节点</td></tr>';document.querySelector('#outboundsList').innerHTML=d.outbounds.map(x=>'<tr><td>'+esc(x.id)+'</td><td>'+esc(x.type)+'</td><td><button class="danger" onclick="removeOutbound(this.dataset.id)" data-id="'+esc(x.id)+'">删除</button></td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无出口</td></tr>';document.querySelector('#access').textContent='监听地址：'+d.web.host+':'+d.web.port+'；建议保持 127.0.0.1 并通过 SSH 隧道访问。'}catch(e){document.querySelector('#nodes').innerHTML='<tr><td colspan="6" class="empty">'+esc(e.message)+'</td></tr>'}}
 async function act(id,action){try{await api('/api/node/action','POST',{id:id,action:action});await load()}catch(e){alert(e.message)}}
 async function logs(id){try{let d=await api('/api/node/logs?id='+encodeURIComponent(id));document.querySelector('#logs').textContent=d.logs}catch(e){alert(e.message)}}
+async function editNode(id){let auth=prompt('新的节点认证密码（至少 16 位；留空不变）：','');if(auth===null)return;let obfs=prompt('新的 Salamander 密码；留空不变，输入 NONE 关闭：','');if(obfs===null)return;let cert=prompt('新的 fullchain.pem 路径；留空不变：','');if(cert===null)return;let key=prompt('新的 privkey.pem 路径；留空不变：','');if(key===null)return;try{let d=await api('/api/node/update','POST',{id:id,auth:auth,obfs:obfs,cert:cert,key:key});alert(d.message+(d.share_uri?'\\n分享链接：\\n'+d.share_uri:''));await load()}catch(e){alert(e.message)}}
 async function removeNode(id){if(!confirm('确定删除节点 '+id+'？将先备份节点目录，再停止并删除该节点服务。'))return;try{let d=await api('/api/node/delete','POST',{id:id});alert(d.message);await load()}catch(e){alert(e.message)}}
 async function assign(id){let choices=Array.from(document.querySelector('#nodeOutbound').options);let val=prompt('输入出口 ID；留空表示 Direct：',choices.length>1?choices[1].value:'');if(val===null)return;try{await api('/api/node/assign','POST',{id:id,outbound:val});await load()}catch(e){alert(e.message)}}
 async function removeOutbound(id){if(!confirm('确定删除出口 '+id+'？如果仍有节点引用，系统会拒绝删除。'))return;try{await api('/api/outbound/delete','POST',{id:id});await load()}catch(e){alert(e.message)}}
-document.querySelector('#nodeForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));b.start=Number(b.start);b.end=Number(b.end);try{let d=await api('/api/node/create','POST',b);alert(d.message);e.target.reset();await load()}catch(err){alert(err.message)}});
+document.querySelector('#nodeForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));b.start=Number(b.start);b.end=Number(b.end);try{let d=await api('/api/node/create','POST',b);alert(d.message+(d.share_uri?'\\n分享链接：\\n'+d.share_uri:''));e.target.reset();await load()}catch(err){alert(err.message)}});
 document.querySelector('#outForm').addEventListener('submit',async e=>{e.preventDefault();let b=Object.fromEntries(new FormData(e.target));try{let d=await api('/api/outbound/create','POST',b);alert(d.message);e.target.reset();showOutFields();await load()}catch(err){alert(err.message)}});
 showOutFields();load();setInterval(load,20000);
 </script></body></html>'''
@@ -146,6 +147,78 @@ def make_outbound(data):
     p=run(["python3"]+args)
     if p.returncode: raise ValueError(p.stderr.strip() or "出口配置生成失败")
     return p.stdout
+def node_metadata(node):
+    folder=node_dir(node)
+    meta=folder/"node.json"
+    if meta.is_file(): return json.loads(meta.read_text(encoding="utf-8"))
+    env=folder/"node.env"
+    values={}
+    if env.is_file():
+        for line in env.read_text(encoding="utf-8").splitlines():
+            m=re.match(r"^(DOMAIN|PORT_RANGE)=(.*)$",line)
+            if m:
+                try: values[m.group(1)]=shlex.split(m.group(2))[0]
+                except Exception: values[m.group(1)]=m.group(2).strip("'\\"")
+    port=values.get("PORT_RANGE","")
+    m=re.fullmatch(r"(\d+)-(\d+)",port)
+    if not values.get("DOMAIN") or not m: raise ValueError("该旧节点缺少可编辑元数据；请先在终端管理中重新保存节点信息")
+    return {"domain":values["DOMAIN"],"start":int(m.group(1)),"end":int(m.group(2))}
+def write_node_metadata(folder,nid,domain,start,end):
+    meta={"id":nid,"domain":domain,"start":int(start),"end":int(end)}
+    p=folder/"node.json";p.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8");os.chmod(p,0o600)
+    return meta
+def sync_client_assets(node,meta,doc):
+    folder=node_dir(node);auth=doc.get("auth",{}).get("password","")
+    domain=meta["domain"];start=int(meta["start"]);end=int(meta["end"])
+    obfs=doc.get("obfs",{}).get("salamander",{}).get("password","")
+    query="&obfs=salamander&obfs-password="+urllib.parse.quote(obfs,safe="") if obfs else ""
+    fragment=urllib.parse.quote(node,safe="")
+    uri="hysteria2://"+urllib.parse.quote(auth,safe="")+"@"+domain+":"+str(start)+"/?mport="+str(start)+"-"+str(end)+"&sni="+urllib.parse.quote(domain,safe="")+"&insecure=0"+query+"#"+fragment
+    sr="hysteria2://"+urllib.parse.quote(auth,safe="")+"@"+domain+":"+str(start)+"-"+str(end)+"/?sni="+urllib.parse.quote(domain,safe="")+"&insecure=0"+query+"#"+fragment
+    links=folder/"links";links.mkdir(mode=0o700,exist_ok=True)
+    for name,value in (("v2rayng.txt",uri),("v2rayn.txt",uri),("shadowrocket.txt",sr)):
+        p=links/name;p.write_text(value+"\n",encoding="utf-8");os.chmod(p,0o600)
+    client={"server":domain+":"+str(start)+"-"+str(end),"auth":auth,"tls":{"sni":domain,"insecure":False},"transport":{"udp":{"hopInterval":"30s"}},"socks5":{"listen":"127.0.0.1:1080"}}
+    if obfs: client["obfs"]={"type":"salamander","salamander":{"password":obfs}}
+    cp=folder/"client.yaml";cp.write_text(yaml.safe_dump(client,allow_unicode=True,sort_keys=False),encoding="utf-8");os.chmod(cp,0o600)
+    qr=folder/"qr";qr.mkdir(mode=0o700,exist_ok=True)
+    if shutil.which("qrencode"):
+        for name,value in (("v2rayng.png",uri),("v2rayn.png",uri),("shadowrocket.png",sr)):
+            run(["qrencode","-o",str(qr/name),"-s","8","-m","2",value],10)
+            if (qr/name).is_file(): os.chmod(qr/name,0o600)
+    return uri
+def update_node(data):
+    node=data.get("id","")
+    if node=="main" or node not in node_ids(): raise ValueError("只能编辑已创建的附加节点")
+    folder=node_dir(node);meta=node_metadata(node);cfg=node_config(node)
+    dest=backup_dir(folder,"web-edit-"+node_slug(node))
+    doc=yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+    cert=data.get("cert","").strip();key=data.get("key","").strip()
+    if cert or key:
+        cert=cert or doc.get("tls",{}).get("cert","");key=key or doc.get("tls",{}).get("key","")
+        if not Path(cert).is_file() or not Path(key).is_file(): raise ValueError("新的证书或私钥路径无效")
+        doc.setdefault("tls",{}).update(cert=cert,key=key)
+    auth=data.get("auth","").strip()
+    if auth:
+        if len(auth)<16 or len(auth)>256: raise ValueError("认证密码长度必须为 16-256 位")
+        doc.setdefault("auth",{}).update(type="password",password=auth)
+    if "obfs" in data and data.get("obfs","").strip():
+        obfs=data["obfs"].strip()
+        if obfs.upper()=="NONE": doc.pop("obfs",None)
+        elif len(obfs)>=8: doc["obfs"]={"type":"salamander","salamander":{"password":obfs}}
+        else: raise ValueError("Salamander 密码至少 8 位，或输入 NONE 关闭")
+    tmp=cfg.with_suffix(".yaml.tmp")
+    tmp.write_text(yaml.safe_dump(doc,allow_unicode=True,sort_keys=False),encoding="utf-8");os.chmod(tmp,0o600);os.replace(tmp,cfg)
+    try:
+        service_action(node,"restart")
+        p=run(["systemctl","is-active",node_service(node)])
+        if p.returncode: raise RuntimeError("修改后节点未正常运行")
+    except Exception:
+        shutil.copy2(dest/"config.yaml",cfg)
+        run(["systemctl","restart",node_service(node)],30)
+        raise
+    uri=sync_client_assets(node,meta,doc)
+    return {"message":"节点参数已更新；客户端配置和分享链接已重新生成。旧配置备份："+str(dest),"share_uri":uri}
 def create_node(data):
     if not HY_BIN.is_file(): raise ValueError("未找到 Hysteria 核心，请先通过终端安装核心")
     nid=data.get("id","").strip()
@@ -187,6 +260,7 @@ def create_node(data):
         (dest/"node.id").write_text(nid,encoding="utf-8")
         (dest/"node.env").write_text("NODE_ID="+nid+"\nDOMAIN="+domain+"\nPORT_RANGE="+str(start)+"-"+str(end)+"\n",encoding="utf-8")
         os.chmod(dest/"node.id",0o600);os.chmod(dest/"node.env",0o600)
+        meta=write_node_metadata(dest,nid,domain,start,end)
         svc=node_service(nid);unit=Path("/etc/systemd/system")/(svc+".service")
         unit.write_text("[Unit]\nDescription=Hysteria 2 Managed Node ("+nid.replace("\n","")+")\nWants=network-online.target\nAfter=network-online.target\n[Service]\nType=simple\nUser=root\nExecStart="+str(HY_BIN)+" server -c "+str(dest/"config.yaml")+"\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=1048576\nNoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n",encoding="utf-8")
         os.chmod(unit,0o644)
@@ -197,7 +271,8 @@ def create_node(data):
         time.sleep(1)
         p=run(["systemctl","is-active",svc])
         if p.returncode: raise RuntimeError("节点服务未进入 active 状态")
-        return {"id":nid,"service":svc,"message":"节点已创建并启动。请确认云安全组放行 UDP "+str(start)+"-"+str(end)+"。"}
+        share_uri=sync_client_assets(nid,meta,yaml.safe_load((dest/"config.yaml").read_text(encoding="utf-8")) or {})
+        return {"id":nid,"service":svc,"message":"节点已创建并启动。请确认云安全组放行 UDP "+str(start)+"-"+str(end)+"。分享链接已保存到 "+str(dest/"links"),"share_uri":share_uri}
     except Exception:
         try: run(["systemctl","disable","--now",node_service(nid)],15)
         except Exception: pass
@@ -219,7 +294,7 @@ def assign_outbound(node,oid):
         if oid:
             p=run(["python3",str(LIB/"config.py"),"apply-outbound",str(cfg),str(OUTBOUND_DIR/(oid+".yaml"))])
         else:
-            p=run(["python3","-c","import sys,yaml; p=sys.argv[1]; d=yaml.safe_load(open(p)) or {}; d['outbounds']=[{'name':'default','type':'direct','direct':{'mode':'auto'}}]; yaml.safe_dump(d,open(p+'.tmp','w'),allow_unicode=True,sort_keys=False); __import__('os').replace(p+'.tmp',p)",str(cfg)])
+            p=run(["python3","-c","import sys,yaml; p=sys.argv[1]; d=yaml.safe_load(open(p)) or {}; cur=d.get('outbounds') or []; d['outbounds']=[{'name':'default','type':'direct','direct':{'mode':'auto'}}]+[x for x in cur if isinstance(x,dict) and x.get('name')!='default']; yaml.safe_dump(d,open(p+'.tmp','w'),allow_unicode=True,sort_keys=False); __import__('os').replace(p+'.tmp',p)",str(cfg)])
         if p.returncode: raise RuntimeError(p.stderr.strip() or "配置写入失败")
         service_action(node,"restart")
         p=run(["systemctl","is-active",node_service(node)])
@@ -298,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(201,create_node(data))
             if path=="/api/node/delete":
                 return self.send_json(200,{"message":delete_node(data.get("id",""))})
+            if path=="/api/node/update":
+                return self.send_json(200,update_node(data))
             if path=="/api/node/assign":
                 assign_outbound(data.get("id",""),data.get("outbound","").strip())
                 return self.send_json(200,{"ok":True})
@@ -313,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                 oid=data.get("id","")
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",oid): return self.send_json(400,{"error":"出口 ID 无效"})
                 for node in node_ids():
-                    if any(x.get("name")==oid for x in (yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}).get("outbounds",[]) if isinstance(x,dict)):
+                    if any(x.get("name")==oid for x in ((yaml.safe_load(node_config(node).read_text(encoding="utf-8")) or {}).get("outbounds") or []) if isinstance(x,dict)):
                         return self.send_json(409,{"error":"出口仍被节点 "+node+" 引用，请先为该节点分配其他出口"})
                 target=OUTBOUND_DIR/(oid+".yaml")
                 if not target.is_file(): return self.send_json(404,{"error":"出口不存在"})
