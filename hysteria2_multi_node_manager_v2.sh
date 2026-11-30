@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hysteria 2 Multi-Node Manager v2.0.0
+# Hysteria 2 Multi-Node Manager v2.2.0
 set -Eeuo pipefail
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 V2_ROOT="$SELF_DIR/v2"
@@ -14,6 +14,9 @@ if [[ ! -d "$V2_ROOT/lib" ]]; then
     curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
   done
   chmod 0644 "$V2_ROOT/lib/"*
+else
+  # A checked-out source tree is authoritative; the installed command gets refreshed at install time.
+  :
 fi
 source "$V2_ROOT/lib/common.sh"
 source "$V2_ROOT/lib/outbound.sh"
@@ -67,9 +70,10 @@ EOF
 new_node(){
   need_root; ensure_layout
   [[ -x "$HY_BIN" ]] || die "未安装 Hysteria 核心；请先通过旧版菜单安装"
-  local id domain cert key range start end auth outid outtmp dir svc uri obfs_mode obfs_pass masq_mode masq_value web_dir obfs_query
+  local id id_fragment domain cert key range start end auth outid outtmp dir svc uri obfs_mode obfs_pass masq_mode masq_value web_dir obfs_query
   read -r -p "节点 ID（如 hk2）: " id
   valid_id "$id" || die "节点 ID 格式无效"
+  [[ "$id" != main ]] || die "main 是保留节点标识"
   dir="$(node_path "$id")"; [[ ! -e "$dir" ]] || die "节点已存在"
   read -r -p "节点域名/SNI: " domain
   [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || die "域名格式无效"
@@ -117,6 +121,7 @@ new_node(){
   mkdir -p "$dir"; chmod 0700 "$dir"
   python3 "$V2_ROOT/lib/node.py" "$(node_config "$id")" "$domain" "$start" "$end" "$cert" "$key" "$auth" "$outtmp" "$obfs_pass" "$([[ "$masq_mode" == 1 ]] && echo proxy || ([[ "$masq_mode" == 2 ]] && echo file || ([[ "$masq_mode" == 3 ]] && echo string || echo none)))" "$masq_value" "$web_dir"
   rm -f "$outtmp"
+  printf '%s\n' "$id" > "$dir/node.id"; chmod 0600 "$dir/node.id"
   printf 'NODE_ID=%q\nDOMAIN=%q\nPORT_RANGE=%q\n' "$id" "$domain" "$range" > "$dir/node.env"; chmod 0600 "$dir/node.env"
   write_unit "$id"; svc="$(node_service "$id")"
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow "$start:$end/udp" comment "Hysteria2 $id" || warn "UFW 规则添加失败"; fi
@@ -127,8 +132,9 @@ new_node(){
   if [[ -n "$obfs_pass" ]]; then
     obfs_query="&obfs=salamander&obfs-password=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$obfs_pass")"
   fi
-  uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0$obfs_query#$id"
-  sr_uri="hysteria2://$auth@$domain:$start-$end/?sni=$domain&insecure=0$obfs_query#$id"
+  id_fragment="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$id")"
+  uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0$obfs_query#$id_fragment"
+  sr_uri="hysteria2://$auth@$domain:$start-$end/?sni=$domain&insecure=0$obfs_query#$id_fragment"
   printf '%s\n' "$uri" > "$dir/links/v2rayng.txt"
   printf '%s\n' "$uri" > "$dir/links/v2rayn.txt"
   printf '%s\n' "$sr_uri" > "$dir/links/shadowrocket.txt"
@@ -307,7 +313,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=full
-ReadWritePaths=/etc/hysteria2-hop /var/log
+ReadWritePaths=/etc/hysteria2-hop /etc/systemd/system /var/log
 [Install]
 WantedBy=multi-user.target
 EOF

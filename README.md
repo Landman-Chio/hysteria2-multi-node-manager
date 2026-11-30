@@ -1,8 +1,8 @@
 # Hysteria 2 Multi-Node Manager
 
-**Current track: v2.1.0 Web Panel Preview**
+**Current track: v2.2.0 — Web management preview**
 
-A standalone Hysteria 2 multi-node manager with a terminal interface and an optional browser dashboard. The legacy v1.5.0 manager remains available as a compatibility tool.
+A standalone Hysteria 2 multi-node manager with terminal and browser-based management. The legacy v1.5.0 manager remains available for compatibility.
 
 ## Quick start
 
@@ -10,37 +10,53 @@ A standalone Hysteria 2 multi-node manager with a terminal interface and an opti
 bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/hysteria2_multi_node_manager_v2.sh")
 ```
 
-Choose menu item **9** to install the `hy2` command. Then:
+Choose menu item **9** to install the `hy2` command.
 
-- `hy2` — terminal manager
-- `hy2 web` — install on first run / start the web panel
-- `hy2 web status` — panel service status
-- `hy2 web logs` — panel logs
-- `hy2 web config` — change local/public bind and TLS settings
-- `hy2 web restart` / `hy2 web stop` — manage panel service
-- `hy2 status` — show node status
+## Web panel
 
-## Web panel access
+Start the panel:
 
-The first-run setup creates an administrator account and stores a PBKDF2 password hash. The panel listens on **127.0.0.1:8765 by default**. Use an SSH tunnel from your computer:
+```bash
+hy2 web
+```
+
+On first run, set an administrator username and password. The panel binds to **127.0.0.1:8765** by default. From your computer, open an SSH tunnel:
 
 ```bash
 ssh -L 8765:127.0.0.1:8765 root@YOUR_VPS
 ```
 
-Then open `http://127.0.0.1:8765` in your local browser.
+Then visit `http://127.0.0.1:8765`.
 
-To bind to a public/interface address, run `hy2 web config`. Public/interface mode requires an existing TLS certificate and private key. Configure your cloud firewall/UFW yourself; the installer deliberately does not open firewall ports. Do not expose the panel over plain HTTP.
+Keep the panel on localhost whenever possible. `hy2 web config` can configure an interface/public bind, but public mode requires an existing TLS certificate and private key. Configure cloud firewall/UFW rules yourself. Never expose the panel over plain HTTP.
 
-## Web preview scope
+## Web features in v2.2.0
 
-The first dashboard preview provides node overview, service start/stop/restart, recent node logs, outbound-profile count, HTTP Basic authentication, local-only default binding, and optional HTTPS listener. It is an initial control-panel foundation; node creation/editing, outbound editing, QR/link management, ACL editor, account/session management, and a dedicated login page are not yet included in the web UI. Use the terminal manager for those operations.
+- Dashboard: node totals, active/stopped state, listener, and outbound assignment.
+- Node creation from the browser: ID, domain/SNI, UDP hopping range, TLS certificate/key paths, auth password, Salamander obfuscation, masquerade mode, and outbound profile.
+- Node start/stop/restart and recent journal logs.
+- Node deletion with a pre-delete directory backup. The main legacy node cannot be deleted from the web UI.
+- Outbound profile creation: SOCKS5/SOCKS5H, HTTP/HTTPS, and Direct with bind IPv4/IPv6/device.
+- Assign an outbound to a node. The configuration is backed up before applying; a failed restart restores the previous config.
+- Outbound deletion is refused while any node still references that profile.
+- Node IDs support Unicode letters/numbers plus slash, dot, underscore, and hyphen. Complex IDs are mapped to safe filesystem and systemd names while preserving the original display ID.
 
-The panel is a separate systemd service and does not restart Hysteria nodes when the panel itself restarts. It runs with root privileges because it needs to control systemd services; keep it bound to localhost unless you have configured TLS and understand the exposure.
+The web service is independent from Hysteria node services. Restarting the panel does not restart nodes.
 
-## Testing and limitations
+## Terminal commands
 
-CI checks cover Bash syntax, Python compilation, and unit tests. A real VPS staging test is still required. This preview does not yet verify external UDP handshakes, SOCKS5 UDP ASSOCIATE, or complete firewall cleanup. Back up existing node configurations before upgrades.
+- `hy2` — terminal manager
+- `hy2 status` — list nodes
+- `hy2 web status` — panel service status
+- `hy2 web logs` — panel logs
+- `hy2 web config` — bind/TLS settings
+- `hy2 web restart` / `hy2 web stop` — panel service control
+
+## Safety and current limitations
+
+The panel runs with root privileges to manage systemd and protected node configuration. Only give panel credentials to trusted administrators. Node deletion creates a backup, but firewall rules are not automatically removed; inspect UFW and cloud security groups after deleting a node. The panel does not yet provide QR/share-link generation, a full ACL editor, ACME issuance/renewal, or a dedicated account/session management screen. Use the terminal's legacy-compatible features for workflows not present in the panel.
+
+CI checks Bash syntax, Python compilation, and unit tests. These checks do not replace a real VPS staging test. External UDP handshake, SOCKS5 UDP ASSOCIATE, and full firewall lifecycle testing remain outstanding. Back up existing configurations before updating a production VPS.
 
 ## Documentation
 
