@@ -297,5 +297,41 @@ class WebAPIIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["certificates"][0]["status"], "missing")
 
 
+
+    def test_acme_issue_endpoint_requires_authentication(self):
+        status, _ = self.request("/api/certificates/issue", method="POST",
+                                 body={"node":"edge","domain":"node.example.com","email":"a@example.com"},
+                                 auth=False)
+        self.assertEqual(status, 401)
+
+    def test_acme_issue_endpoint_deploys_to_existing_node(self):
+        config = self.root / "node-config.yaml"
+        config.write_text(yaml.safe_dump({"tls":{"sni":"node.example.com","cert":"/old/cert","key":"/old/key"}}), encoding="utf-8")
+        with mock.patch.object(WEB, "node_ids", return_value=["edge"]), \
+             mock.patch.object(WEB, "node_config", return_value=config), \
+             mock.patch.object(WEB, "node_metadata", return_value={"domain":"node.example.com"}), \
+             mock.patch.object(WEB, "issue_acme_certificate", return_value={"domain":"node.example.com","cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem","key":"/etc/letsencrypt/live/node.example.com/privkey.pem","message":"ok"}), \
+             mock.patch.object(WEB, "node_lifecycle_lock"), \
+             mock.patch.object(WEB, "run", return_value=subprocess.CompletedProcess([],0,"active","")):
+            status, payload = self.request("/api/certificates/issue", method="POST",
+                body={"node":"edge","domain":"node.example.com","email":"a@example.com"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["node"], "edge")
+        updated = yaml.safe_load(config.read_text(encoding="utf-8"))
+        self.assertEqual(updated["tls"]["cert"], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+        self.assertEqual(updated["tls"]["key"], "/etc/letsencrypt/live/node.example.com/privkey.pem")
+
+    def test_acme_issue_rejects_domain_mismatch_before_certbot(self):
+        config = self.root / "node-config.yaml"
+        config.write_text(yaml.safe_dump({"tls":{"sni":"other.example.com"}}), encoding="utf-8")
+        with mock.patch.object(WEB, "node_ids", return_value=["edge"]), \
+             mock.patch.object(WEB, "node_config", return_value=config), \
+             mock.patch.object(WEB, "node_metadata", return_value={"domain":"other.example.com"}), \
+             mock.patch.object(WEB, "issue_acme_certificate") as issue, \
+             mock.patch.object(WEB, "node_lifecycle_lock"):
+            with self.assertRaisesRegex(ValueError, "不一致"):
+                WEB.create_and_deploy_certificate("edge","node.example.com","a@example.com")
+        issue.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
