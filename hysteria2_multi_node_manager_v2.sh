@@ -363,7 +363,8 @@ PY
   install -d -m 0755 /usr/local/lib/hy2-manager-v2/lib
   [[ -f "$V2_ROOT/lib/web.py" ]] || curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-multi-node-manager/main/v2/lib/web.py" -o "$V2_ROOT/lib/web.py"
   install -m 0644 "$V2_ROOT/lib/web.py" /usr/local/lib/hy2-manager-v2/lib/web.py
-  install -m 0644 "$V2_ROOT/lib/certificates.py" /usr/local/lib/hy2-manager-v2/lib/certificates.py\n  [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]] && install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py || true
+  install -m 0644 "$V2_ROOT/lib/certificates.py" /usr/local/lib/hy2-manager-v2/lib/certificates.py
+  [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]] && install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py || true
   install -d -m 0755 /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
   cat > /etc/systemd/system/hy2-manager-web.service <<'EOF'
 [Unit]
