@@ -320,9 +320,8 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                     raise RuntimeError("节点缺少域名/SNI，无法验证续期证书")
                 if not snapshot:
                     raise RuntimeError("缺少续期前证书备份；拒绝部署以避免无法回滚，请检查 pre-hook")
-                if not snapshot:
-                    raise RuntimeError("缺少续期前证书备份；拒绝部署以避免无法回滚，请检查 pre-hook")
-                active = runner(["systemctl", "is-active", _node_service(node)],
+                service = _node_service(node)
+                active = runner(["systemctl", "is-active", service],
                                 capture_output=True, text=True, timeout=20)
                 if active.returncode not in (0, 3):
                     raise RuntimeError((active.stderr or active.stdout or
