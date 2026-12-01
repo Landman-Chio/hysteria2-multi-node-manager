@@ -178,7 +178,8 @@ def backup_referenced_certificates(*, base=DEFAULT_BASE, state_dir=DEFAULT_STATE
                     skipped.append({"node": node, "reason": "节点证书路径与 Certbot lineage 不匹配"})
                     continue
                 if not source_cert.is_file() or not source_key.is_file():
-                    raise RuntimeError("续期前证书或私钥文件不存在")
+                    skipped.append({"node": node, "reason": "证书或私钥当前不可读取，未创建续期快照"})
+                    continue
                 identity = (_absolute(lineage), _absolute(source_cert), _absolute(source_key))
                 if identity in seen:
                     continue
@@ -266,8 +267,6 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
     validator = validator or inspect_certificate_pair
     lineage = Path(_absolute(lineage))
     renewed_cert, renewed_key = lineage / "fullchain.pem", lineage / "privkey.pem"
-    if not renewed_cert.is_file() or not renewed_key.is_file():
-        raise RuntimeError("续期目录中缺少 fullchain.pem 或 privkey.pem：" + str(lineage))
     base, state_dir = Path(base), Path(state_dir)
     matched, restarted, skipped, failed, rolled_back = [], [], [], [], []
     with _renewal_lock(state_dir):
