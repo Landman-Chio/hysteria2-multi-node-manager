@@ -203,8 +203,8 @@ def backup_referenced_certificates(*, base=DEFAULT_BASE, state_dir=DEFAULT_STATE
                 created.append({"lineage": _absolute(lineage), "backup": str(dest)})
             except Exception as exc:
                 failed.append({"node": node, "reason": str(exc)})
-    _prune_snapshots(state_dir)
-    _prune_fallbacks(state_dir, base)
+        _prune_snapshots(state_dir)
+        _prune_fallbacks(state_dir, base)
     return {"created": created, "skipped": skipped, "failed": failed}
 
 
@@ -422,8 +422,9 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                                    "backup": str(Path(snapshot["cert"]).parent)})
             except Exception as exc:
                 failed.append({"node": node, "reason": str(exc)})
+        _prune_snapshots(state_dir)
+        _prune_fallbacks(state_dir, base)
 
-    _prune_fallbacks(state_dir, base)
     result = {"lineage": str(lineage), "matched": matched, "restarted": restarted,
               "skipped": skipped, "rolled_back": rolled_back, "failed": failed}
     log_path = Path(log_path)
