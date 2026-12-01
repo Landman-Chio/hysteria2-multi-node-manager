@@ -395,7 +395,7 @@ class WebAPIIntegrationTests(unittest.TestCase):
             status, payload = self.request("/api/certificates/issue", method="POST",
                 body={"node":"edge","domain":"node.example.com","email":"a@example.com"})
         self.assertEqual(status, 200, payload)
-        self.assertIn("保持停止", payload["message"])
+        self.assertIn("停止状态", payload["message"])
         self.assertFalse(any(call[1] == "restart" for call in calls))
         updated = yaml.safe_load(config.read_text(encoding="utf-8"))
         self.assertEqual(updated["tls"]["cert"], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
