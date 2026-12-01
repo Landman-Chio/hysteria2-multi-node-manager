@@ -12,7 +12,7 @@ py -3.12 -m unittest discover -s tests -v
 py -3.12 -c "import pathlib, py_compile; [py_compile.compile(str(p), doraise=True) for p in pathlib.Path('v2/lib').glob('*.py')]"
 ```
 
-The unit suite covers configuration generation, outbound profiles, ACL file generation, node ID/path mapping, share-link encoding, and related validation. The Bash-specific mapping test runs on POSIX runners.
+The unit suite covers configuration generation, outbound profiles, ACL file generation, node ID/path mapping, share-link encoding, certificate renewal pre-hook snapshots, private-key permissions, stopped-node preservation, shared-lineage processing, and failed-restart rollback/retry. The Bash-specific mapping test runs on POSIX runners.
 
 ## GitHub Actions
 

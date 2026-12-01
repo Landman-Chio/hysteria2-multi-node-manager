@@ -10,7 +10,7 @@ if [[ ! -d "$V2_ROOT/lib" ]]; then
   for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
     curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
   done
-  for helper in config.py node.py web.py certificates.py; do
+  for helper in config.py node.py web.py certificates.py cert_renew_hook.py; do
     curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
   done
   chmod 0644 "$V2_ROOT/lib/"*
@@ -51,7 +51,7 @@ install_manager(){
       curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$install_root/lib/$module.new"
       chmod 0644 "$install_root/lib/$module.new"; mv -f "$install_root/lib/$module.new" "$install_root/lib/$module"
     done
-    for module in config.py node.py web.py certificates.py; do
+    for module in config.py node.py web.py certificates.py cert_renew_hook.py; do
       curl -fsSL --retry 3 "$raw_base/v2/lib/$module" -o "$install_root/lib/$module.new"
       chmod 0644 "$install_root/lib/$module.new"; mv -f "$install_root/lib/$module.new" "$install_root/lib/$module"
     done
@@ -306,7 +306,7 @@ install_cert_renewal(){
     DEBIAN_FRONTEND=noninteractive apt-get install -y python3-certbot-dns-cloudflare >/dev/null || warn "Cloudflare DNS 插件安装失败；HTTP-01 仍可使用，DNS-01 需要安装 python3-certbot-dns-cloudflare。"
   fi
   install -d -m 0700 /etc/letsencrypt/hy2-cloudflare
-  install -d -m 0755 "$install_root" /etc/letsencrypt/renewal-hooks/deploy /var/log
+  install -d -m 0755 "$install_root" /etc/letsencrypt/renewal-hooks/pre /etc/letsencrypt/renewal-hooks/deploy /var/log
   if [[ -f "$V2_ROOT/lib/cert_renew_hook.py" ]]; then
     install -m 0644 "$V2_ROOT/lib/cert_renew_hook.py" "$install_root/cert_renew_hook.py"
   else
@@ -316,6 +316,11 @@ install_cert_renewal(){
   if [[ -f "$V2_ROOT/lib/certificates.py" ]]; then
     install -m 0644 "$V2_ROOT/lib/certificates.py" "$install_root/certificates.py"
   fi
+  cat > /etc/letsencrypt/renewal-hooks/pre/40-hy2-manager-backup <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py --pre
+EOF
+  chmod 0755 /etc/letsencrypt/renewal-hooks/pre/40-hy2-manager-backup
   cat > /etc/letsencrypt/renewal-hooks/deploy/50-hy2-manager <<'EOF'
 #!/bin/sh
 exec /usr/bin/python3 /usr/local/lib/hy2-manager-v2/lib/cert_renew_hook.py
