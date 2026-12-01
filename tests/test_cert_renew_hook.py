@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,8 @@ class CertificateRenewalHookTests(unittest.TestCase):
         manifest = HOOK._load_snapshot(self.state, self.lineage)
         self.assertEqual(Path(manifest["cert"]).read_text(), "renewed-cert")
         self.assertEqual(Path(manifest["key"]).read_text(), "renewed-key")
-        self.assertEqual(Path(manifest["key"]).stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(Path(manifest["key"]).stat().st_mode & 0o777, 0o600)
 
     def test_shared_certificate_restarts_only_matching_active_nodes(self):
         cert = str(self.lineage / "fullchain.pem")
@@ -148,7 +150,8 @@ class CertificateRenewalHookTests(unittest.TestCase):
         second = self.run_renewal(lambda args, **kw: subprocess.CompletedProcess(args, 0, "active", ""))
         self.assertEqual(second["restarted"], ["edge-a"])
         config = __import__("yaml").safe_load((self.nodes / "node-a" / "config.yaml").read_text())
-        self.assertEqual(config["tls"]["cert"], str(self.lineage / "fullchain.pem"))
+        self.assertEqual(HOOK._absolute(config["tls"]["cert"]),
+                         HOOK._absolute(self.lineage / "fullchain.pem"))
         self.assertFalse((self.nodes / "node-a" / ".cert-renewal.json").exists())
 
     def test_failure_on_one_node_does_not_prevent_other_node_restart(self):
