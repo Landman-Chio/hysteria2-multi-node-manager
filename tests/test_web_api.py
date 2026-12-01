@@ -377,5 +377,53 @@ class WebAPIIntegrationTests(unittest.TestCase):
         status, _ = self.request("/api/certificates/renewal", auth=False)
         self.assertEqual(status, 401)
 
+    def test_certificate_deployment_keeps_stopped_node_stopped(self):
+        config = self.root / "node-config.yaml"
+        config.write_text(yaml.safe_dump({"tls":{"sni":"node.example.com","cert":"/old/cert","key":"/old/key"}}), encoding="utf-8")
+        calls = []
+        def run(args, timeout=20):
+            calls.append(list(args))
+            if args[1] == "is-active":
+                return subprocess.CompletedProcess(args, 3, "", "inactive")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        with mock.patch.object(WEB, "node_ids", return_value=["edge"]), \
+             mock.patch.object(WEB, "node_config", return_value=config), \
+             mock.patch.object(WEB, "node_metadata", return_value={"domain":"node.example.com"}), \
+             mock.patch.object(WEB, "issue_acme_certificate", return_value={"domain":"node.example.com","cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem","key":"/etc/letsencrypt/live/node.example.com/privkey.pem"}), \
+             mock.patch.object(WEB, "node_lifecycle_lock"), \
+             mock.patch.object(WEB, "run", side_effect=run):
+            status, payload = self.request("/api/certificates/issue", method="POST",
+                body={"node":"edge","domain":"node.example.com","email":"a@example.com"})
+        self.assertEqual(status, 200, payload)
+        self.assertIn("保持停止", payload["message"])
+        self.assertFalse(any(call[1] == "restart" for call in calls))
+        updated = yaml.safe_load(config.read_text(encoding="utf-8"))
+        self.assertEqual(updated["tls"]["cert"], "/etc/letsencrypt/live/node.example.com/fullchain.pem")
+
+    def test_certificate_deployment_reports_rollback_restart_failure(self):
+        config = self.root / "node-config.yaml"
+        original = {"tls":{"sni":"node.example.com","cert":"/old/cert","key":"/old/key"}}
+        config.write_text(yaml.safe_dump(original), encoding="utf-8")
+        calls = []
+        def run(args, timeout=20):
+            calls.append(list(args))
+            if args[1] == "is-active":
+                return subprocess.CompletedProcess(args, 0, "active", "")
+            if args[1] == "restart" and sum(1 for call in calls if call[1] == "restart") == 1:
+                return subprocess.CompletedProcess(args, 1, "", "new certificate restart failed")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        with mock.patch.object(WEB, "node_ids", return_value=["edge"]), \
+             mock.patch.object(WEB, "node_config", return_value=config), \
+             mock.patch.object(WEB, "node_metadata", return_value={"domain":"node.example.com"}), \
+             mock.patch.object(WEB, "issue_acme_certificate", return_value={"domain":"node.example.com","cert":"/etc/letsencrypt/live/node.example.com/fullchain.pem","key":"/etc/letsencrypt/live/node.example.com/privkey.pem"}), \
+             mock.patch.object(WEB, "node_lifecycle_lock"), \
+             mock.patch.object(WEB, "run", side_effect=run):
+            status, payload = self.request("/api/certificates/issue", method="POST",
+                body={"node":"edge","domain":"node.example.com","email":"a@example.com"})
+        self.assertEqual(status, 400)
+        self.assertIn("已恢复原配置", payload["error"])
+        self.assertEqual(yaml.safe_load(config.read_text(encoding="utf-8")), original)
+        self.assertEqual(sum(1 for call in calls if call[1] == "restart"), 2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -296,9 +296,14 @@ install_cert_renewal(){
   need_root
   local install_root="/usr/local/lib/hy2-manager-v2/lib" certbot_bin
   certbot_bin="$(command -v certbot || true)"
-  [[ -n "$certbot_bin" ]] || { warn "未检测到 Certbot；安装 certbot 后运行 hy2 web renewal 启用自动续期。"; return 0; }
-  if command -v apt-get >/dev/null 2>&1; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y python3-certbot-dns-cloudflare >/dev/null || warn "Cloudflare DNS 插件安装失败；请安装 python3-certbot-dns-cloudflare 后再使用 DNS-01。"
+  if [[ -z "$certbot_bin" ]] && command -v apt-get >/dev/null 2>&1; then
+    info "正在安装 Certbot 和 Cloudflare DNS 插件…"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y certbot python3-certbot-dns-cloudflare >/dev/null || warn "Certbot/Cloudflare 插件安装失败；HTTP-01/DNS-01 申请暂不可用，可稍后运行 hy2 web renewal 重试。"
+    certbot_bin="$(command -v certbot || true)"
+  fi
+  [[ -n "$certbot_bin" ]] || { warn "未检测到 Certbot；请安装 certbot 后运行 hy2 web renewal 启用自动续期。"; return 0; }
+  if command -v apt-get >/dev/null 2>&1 && ! dpkg-query -W -f='\${Status}' python3-certbot-dns-cloudflare 2>/dev/null | grep -q 'install ok installed'; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y python3-certbot-dns-cloudflare >/dev/null || warn "Cloudflare DNS 插件安装失败；HTTP-01 仍可使用，DNS-01 需要安装 python3-certbot-dns-cloudflare。"
   fi
   install -d -m 0700 /etc/letsencrypt/hy2-cloudflare
   install -d -m 0755 "$install_root" /etc/letsencrypt/renewal-hooks/deploy /var/log

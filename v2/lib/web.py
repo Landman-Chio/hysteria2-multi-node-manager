@@ -295,33 +295,24 @@ _NODE_LIFECYCLE_THREAD_LOCK = threading.RLock()
 
 @contextlib.contextmanager
 def node_lifecycle_lock():
-    """Serialize node lifecycle mutations across threads and processes."""
-    # Windows can briefly deny a second thread opening a just-created lock file.
-    # Serialize local threads before opening it; the OS lock still coordinates processes.
+    """Serialize node lifecycle mutations; Linux also coordinates separate processes."""
     with _NODE_LIFECYCLE_THREAD_LOCK:
+        if os.name == "nt":
+            # The manager's production target is Linux. On Windows, use the
+            # process-wide thread lock rather than a byte-range lock whose file
+            # initialization is intermittently denied by hosted Windows runners.
+            yield
+            return
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock_path = STATE / "node-create.lock"
         lock_path.touch(exist_ok=True)
         with lock_path.open("r+b") as lock_file:
-            if os.name == "nt":
-                import msvcrt
-                if lock_file.seek(0, os.SEEK_END) == 0:
-                    lock_file.write(bytes(1))
-                    lock_file.flush()
-                lock_file.seek(0)
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-                try:
-                    yield
-                finally:
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _create_node_unlocked(data):
@@ -468,6 +459,71 @@ def delete_node(node):
 
 
 
+def _attach_issued_certificate(node, domain, original, issued, backup_label, temp_prefix):
+    """Atomically attach a validated certificate and preserve the node's prior run state."""
+    cfg_path = node_config(node)
+    tls = original.get("tls") or {}
+    service = node_service(node)
+    was_active = run(["systemctl", "is-active", service]).returncode == 0
+
+    backup_dir = BACKUP_DIR / (backup_label + node_slug(node) + "-" +
+                               time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
+    backup_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    backup = backup_dir / "config.yaml"
+    shutil.copy2(cfg_path, backup)
+
+    updated = dict(original)
+    updated_tls = dict(tls)
+    updated_tls.update(cert=issued["cert"], key=issued["key"])
+    updated["tls"] = updated_tls
+    fd, temp_path = tempfile.mkstemp(prefix=temp_prefix, dir=str(cfg_path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(updated, stream, allow_unicode=True, sort_keys=False)
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, cfg_path)
+        if was_active:
+            result = run(["systemctl", "restart", service], 30)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "节点重启失败")
+            if run(["systemctl", "is-active", service]).returncode:
+                raise RuntimeError("节点重启后未进入 active 状态")
+    except Exception as deploy_error:
+        rollback_errors = []
+        try:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+            rollback_tmp = cfg_path.with_name(cfg_path.name + ".rollback")
+            shutil.copy2(backup, rollback_tmp)
+            os.replace(rollback_tmp, cfg_path)
+        except Exception as exc:
+            rollback_errors.append("恢复旧配置失败：" + str(exc))
+        if was_active and not rollback_errors:
+            try:
+                restored = run(["systemctl", "restart", service], 30)
+                if restored.returncode:
+                    raise RuntimeError(restored.stderr.strip() or "旧配置重启失败")
+                if run(["systemctl", "is-active", service]).returncode:
+                    raise RuntimeError("恢复旧配置后服务仍未 active")
+            except Exception as exc:
+                rollback_errors.append("恢复旧服务失败：" + str(exc))
+        if rollback_errors:
+            raise RuntimeError(
+                "新证书部署失败：" + str(deploy_error) +
+                "；回滚未能完全完成：" + "；".join(rollback_errors) +
+                "；原配置备份保留在：" + str(backup)
+            ) from deploy_error
+        raise RuntimeError(
+            "新证书部署失败，已恢复原配置" +
+            ("；原运行状态已恢复" if was_active else "；节点原本处于停止状态，保持停止") +
+            "。原因：" + str(deploy_error) + "；备份：" + str(backup)
+        ) from deploy_error
+
+    state_message = ("节点已重启" if was_active else "节点原本处于停止状态，配置已更新且未启动节点")
+    return {"node": node, "domain": domain, "cert": issued["cert"],
+            "message": "证书申请成功并部署完成；" + state_message + "；旧配置备份：" + str(backup)}
+
+
 def create_and_deploy_certificate(node, domain, email):
     """Issue a certificate and atomically attach it to one existing node."""
     with node_lifecycle_lock():
@@ -485,39 +541,9 @@ def create_and_deploy_certificate(node, domain, email):
         if str(configured_domain).lower().rstrip(".") != domain:
             raise ValueError("申请域名与节点当前 SNI/域名不一致；请先修改节点域名，避免证书和客户端配置不匹配")
         issued = issue_acme_certificate(domain, email)
-        backup_dir = BACKUP_DIR / ("acme-" + node_slug(node) + "-" +
-                                   time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
-        backup_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
-        backup = backup_dir / "config.yaml"
-        shutil.copy2(cfg_path, backup)
-        updated = dict(original)
-        updated_tls = dict(tls)
-        updated_tls.update(cert=issued["cert"], key=issued["key"])
-        updated["tls"] = updated_tls
-        fd, temp_path = tempfile.mkstemp(prefix=".config-acme-", dir=str(cfg_path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                yaml.safe_dump(updated, stream, allow_unicode=True, sort_keys=False)
-            os.chmod(temp_path, 0o600)
-            os.replace(temp_path, cfg_path)
-            service = node_service(node)
-            result = run(["systemctl", "restart", service], 30)
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip() or "节点重启失败")
-            active = run(["systemctl", "is-active", service])
-            if active.returncode:
-                raise RuntimeError("节点重启后未进入 active 状态")
-        except Exception:
-            try:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                shutil.copy2(backup, cfg_path)
-                run(["systemctl", "restart", node_service(node)], 30)
-            except Exception:
-                pass
-            raise
-        return {"node": node, "domain": domain, "cert": issued["cert"],
-                "message": "证书申请成功，已部署到节点并完成重启；旧配置备份：" + str(backup)}
+        return _attach_issued_certificate(
+            node, domain, original, issued, "acme-", ".config-acme-"
+        )
 
 
 def create_and_deploy_certificate_dns01(node, domain, email, api_token):
@@ -537,38 +563,9 @@ def create_and_deploy_certificate_dns01(node, domain, email, api_token):
         if str(configured_domain).lower().rstrip(".") != domain:
             raise ValueError("申请域名与节点当前 SNI/域名不一致")
         issued = issue_acme_certificate_dns01(domain, email, api_token)
-        backup_dir = BACKUP_DIR / ("acme-dns01-" + node_slug(node) + "-" +
-                                   time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
-        backup_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
-        backup = backup_dir / "config.yaml"
-        shutil.copy2(cfg_path, backup)
-        updated = dict(original)
-        updated_tls = dict(tls)
-        updated_tls.update(cert=issued["cert"], key=issued["key"])
-        updated["tls"] = updated_tls
-        fd, temp_path = tempfile.mkstemp(prefix=".config-acme-dns01-", dir=str(cfg_path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                yaml.safe_dump(updated, stream, allow_unicode=True, sort_keys=False)
-            os.chmod(temp_path, 0o600)
-            os.replace(temp_path, cfg_path)
-            service = node_service(node)
-            result = run(["systemctl", "restart", service], 30)
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip() or "节点重启失败")
-            if run(["systemctl", "is-active", service]).returncode:
-                raise RuntimeError("节点重启后未进入 active 状态")
-        except Exception:
-            try:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                shutil.copy2(backup, cfg_path)
-                run(["systemctl", "restart", node_service(node)], 30)
-            except Exception:
-                pass
-            raise
-        return {"node": node, "domain": domain, "cert": issued["cert"],
-                "message": "DNS-01 证书申请成功，已部署到节点并完成重启；旧配置已备份"}
+        return _attach_issued_certificate(
+            node, domain, original, issued, "acme-dns01-", ".config-acme-dns01-"
+        )
 
 
 class Handler(BaseHTTPRequestHandler):
