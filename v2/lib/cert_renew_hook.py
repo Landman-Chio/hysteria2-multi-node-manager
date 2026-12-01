@@ -177,8 +177,11 @@ def backup_referenced_certificates(*, base=DEFAULT_BASE, state_dir=DEFAULT_STATE
                 else:
                     skipped.append({"node": node, "reason": "节点证书路径与 Certbot lineage 不匹配"})
                     continue
-                if not source_cert.is_file() or not source_key.is_file():
-                    skipped.append({"node": node, "reason": "证书或私钥当前不可读取，未创建续期快照"})
+                if not source_cert.is_file():
+                    skipped.append({"node": node, "reason": "证书文件不存在，未创建续期快照"})
+                    continue
+                if not source_key.is_file():
+                    failed.append({"node": node, "reason": "续期前私钥文件不存在，无法安全备份"})
                     continue
                 identity = (_absolute(lineage), _absolute(source_cert), _absolute(source_key))
                 if identity in seen:
@@ -315,9 +318,6 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                     continue
                 matched.append(node)
                 snapshot = _load_snapshot(state_dir, lineage, cert, key)
-                domain = _domain_for_node(node, folder, doc)
-                if not domain:
-                    raise RuntimeError("节点缺少域名/SNI，无法验证续期证书")
                 if not snapshot:
                     raise RuntimeError("缺少续期前证书备份；拒绝部署以避免无法回滚，请检查 pre-hook")
                 service = _node_service(node)
@@ -328,6 +328,18 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                                          "无法确定节点运行状态").strip())
                 was_active = active.returncode == 0
                 original = json.loads(json.dumps(doc))
+                domain = _domain_for_node(node, folder, doc)
+                if not domain:
+                    restored, rollback_reason = _restore_previous_certificate(
+                        node, folder, config_path, original, snapshot, lineage,
+                        state_dir, runner, was_active
+                    )
+                    if restored:
+                        rolled_back.append(node)
+                    failed.append({"node": node, "reason": "节点缺少域名/SNI，无法验证续期证书",
+                                   "rolled_back": restored,
+                                   **({} if restored else {"rollback_error": rollback_reason})})
+                    continue
                 try:
                     validator(str(renewed_cert), str(renewed_key), domain)
                 except Exception as validation_error:
