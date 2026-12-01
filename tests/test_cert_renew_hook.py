@@ -93,7 +93,7 @@ class CertificateRenewalHookTests(unittest.TestCase):
         self.assertEqual(result["skipped"][0]["node"], "edge-a")
         self.assertFalse(any(x[1] == "restart" for x in calls))
 
-    def test_invalid_renewed_certificate_does_not_restart_node(self):
+    def test_invalid_renewed_certificate_restores_old_pair_and_active_service(self):
         self.add_node("node-a", "edge-a")
         self.snapshot()
         calls = []
@@ -104,7 +104,12 @@ class CertificateRenewalHookTests(unittest.TestCase):
             raise ValueError("certificate invalid")
         result = self.run_renewal(runner, invalid)
         self.assertEqual(result["failed"][0]["node"], "edge-a")
-        self.assertFalse(any(x[1] == "restart" for x in calls))
+        self.assertTrue(result["failed"][0]["rolled_back"])
+        self.assertEqual(result["rolled_back"], ["edge-a"])
+        self.assertEqual(sum(1 for x in calls if x[1] == "restart"), 1)
+        config = __import__("yaml").safe_load((self.nodes / "node-a" / "config.yaml").read_text())
+        self.assertEqual(Path(config["tls"]["cert"]).read_text(), "old-cert")
+        self.assertEqual(Path(config["tls"]["key"]).read_text(), "old-key")
 
     def test_restart_failure_restores_old_cert_copy_and_service(self):
         self.add_node("node-a", "edge-a")

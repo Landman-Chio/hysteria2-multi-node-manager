@@ -260,6 +260,40 @@ def _fallback_paths(state_dir, lineage, node, stamp):
     return folder / "fullchain.pem", folder / "privkey.pem"
 
 
+def _restore_previous_certificate(node, folder, config_path, original, snapshot,
+                                  lineage, state_dir, runner, was_active):
+    """Point one node at its immutable old cert copy and restore its prior run state."""
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    fallback_cert, fallback_key = _fallback_paths(state_dir, lineage, node, stamp)
+    _atomic_copy(snapshot["cert"], fallback_cert, 0o644)
+    _atomic_copy(snapshot["key"], fallback_key, 0o600)
+    restored = json.loads(json.dumps(original))
+    restored_tls = dict(restored.get("tls") or {})
+    restored_tls.update(cert=str(fallback_cert), key=str(fallback_key))
+    restored["tls"] = restored_tls
+    _atomic_json(_marker_path(folder), {
+        "lineage": _absolute(lineage),
+        "fallback_cert": str(fallback_cert),
+        "fallback_key": str(fallback_key),
+        "rollback_at": stamp,
+    })
+    _write_node_config(config_path, restored)
+    if not was_active:
+        return True, "节点原本处于停止状态，保持停止"
+    try:
+        rollback = runner(["systemctl", "restart", _node_service(node)],
+                          capture_output=True, text=True, timeout=30)
+        if rollback.returncode != 0:
+            return False, (rollback.stderr or rollback.stdout or "旧证书恢复后重启失败").strip()
+        check = runner(["systemctl", "is-active", _node_service(node)],
+                       capture_output=True, text=True, timeout=20)
+        if check.returncode != 0:
+            return False, "旧证书恢复后服务仍未 active"
+        return True, "旧证书和原运行状态已恢复"
+    except Exception as exc:
+        return False, "恢复旧证书服务时发生异常：" + str(exc)
+
+
 def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                     log_path=DEFAULT_LOG, runner=None, validator=None):
     """Deploy a renewed lineage; restore per-node old cert copies if restart fails."""
@@ -286,11 +320,29 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                     raise RuntimeError("节点缺少域名/SNI，无法验证续期证书")
                 if not snapshot:
                     raise RuntimeError("缺少续期前证书备份；拒绝部署以避免无法回滚，请检查 pre-hook")
-                validator(str(renewed_cert), str(renewed_key), domain)
-                service = _node_service(node)
-                active = runner(["systemctl", "is-active", service], capture_output=True,
-                                text=True, timeout=20)
-                if active.returncode != 0:
+                if not snapshot:
+                    raise RuntimeError("缺少续期前证书备份；拒绝部署以避免无法回滚，请检查 pre-hook")
+                active = runner(["systemctl", "is-active", _node_service(node)],
+                                capture_output=True, text=True, timeout=20)
+                if active.returncode not in (0, 3):
+                    raise RuntimeError((active.stderr or active.stdout or
+                                         "无法确定节点运行状态").strip())
+                was_active = active.returncode == 0
+                original = json.loads(json.dumps(doc))
+                try:
+                    validator(str(renewed_cert), str(renewed_key), domain)
+                except Exception as validation_error:
+                    restored, rollback_reason = _restore_previous_certificate(
+                        node, folder, config_path, original, snapshot, lineage,
+                        state_dir, runner, was_active
+                    )
+                    if restored:
+                        rolled_back.append(node)
+                    failed.append({"node": node, "reason": "新证书验证失败：" + str(validation_error),
+                                   "rolled_back": restored,
+                                   **({} if restored else {"rollback_error": rollback_reason})})
+                    continue
+                if not was_active:
                     skipped.append({"node": node, "reason": "节点当前未运行，保持停止状态"})
                     continue
 
@@ -320,35 +372,18 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
                     restarted.append(node)
                     continue
 
-                stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-                fallback_cert, fallback_key = _fallback_paths(state_dir, lineage, node, stamp)
-                _atomic_copy(snapshot["cert"], fallback_cert, 0o644)
-                _atomic_copy(snapshot["key"], fallback_key, 0o600)
-                restored = json.loads(json.dumps(original))
-                restored_tls = dict(restored.get("tls") or {})
-                restored_tls.update(cert=str(fallback_cert), key=str(fallback_key))
-                restored["tls"] = restored_tls
-                _write_node_config(config_path, restored)
-                _atomic_json(_marker_path(folder), {
-                    "lineage": _absolute(lineage),
-                    "fallback_cert": str(fallback_cert),
-                    "fallback_key": str(fallback_key),
-                    "rollback_at": stamp,
-                })
-                rollback = runner(["systemctl", "restart", service], capture_output=True,
-                                  text=True, timeout=30)
-                rollback_check = runner(["systemctl", "is-active", service], capture_output=True,
-                                         text=True, timeout=20) if rollback.returncode == 0 else rollback
-                if rollback.returncode == 0 and rollback_check.returncode == 0:
+                restored, rollback_reason = _restore_previous_certificate(
+                    node, folder, config_path, original, snapshot, lineage,
+                    state_dir, runner, was_active
+                )
+                if restored:
                     rolled_back.append(node)
                     failed.append({"node": node, "reason": reason, "rolled_back": True})
                 else:
-                    rollback_reason = (rollback.stderr or rollback.stdout or
-                                       "旧证书恢复后服务仍未 active").strip()
                     failed.append({"node": node, "reason": reason,
                                    "rollback_error": rollback_reason,
                                    "rolled_back": False,
-                                   "backup": str(fallback_cert.parent)})
+                                   "backup": str(Path(snapshot["cert"]).parent)})
             except Exception as exc:
                 failed.append({"node": node, "reason": str(exc)})
 
