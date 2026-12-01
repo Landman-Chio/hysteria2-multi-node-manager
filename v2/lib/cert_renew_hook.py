@@ -204,6 +204,7 @@ def backup_referenced_certificates(*, base=DEFAULT_BASE, state_dir=DEFAULT_STATE
             except Exception as exc:
                 failed.append({"node": node, "reason": str(exc)})
     _prune_snapshots(state_dir)
+    _prune_fallbacks(state_dir, base)
     return {"created": created, "skipped": skipped, "failed": failed}
 
 
@@ -216,6 +217,30 @@ def _prune_snapshots(state_dir, now=None):
         try:
             if path.is_dir() and path.stat().st_mtime < cutoff:
                 shutil.rmtree(path)
+        except OSError:
+            pass
+
+
+def _prune_fallbacks(state_dir, base, now=None):
+    """Remove expired rollback copies only when no node still references them."""
+    cutoff = (now or time.time()) - RETENTION_DAYS * 86400
+    referenced = set()
+    for _node, folder, _config in _node_configs(Path(base)):
+        marker = _read_marker(folder)
+        for field in ("fallback_cert", "fallback_key"):
+            if marker.get(field):
+                referenced.add(_absolute(marker[field]))
+    root = Path(state_dir) / "certificate-fallback"
+    if not root.is_dir():
+        return
+    for folder in root.glob("*/*"):
+        try:
+            if not folder.is_dir() or folder.stat().st_mtime >= cutoff:
+                continue
+            files = (folder / "fullchain.pem", folder / "privkey.pem")
+            if any(_absolute(path) in referenced for path in files):
+                continue
+            shutil.rmtree(folder)
         except OSError:
             pass
 
@@ -398,6 +423,7 @@ def process_renewal(lineage, *, base=DEFAULT_BASE, state_dir=DEFAULT_STATE,
             except Exception as exc:
                 failed.append({"node": node, "reason": str(exc)})
 
+    _prune_fallbacks(state_dir, base)
     result = {"lineage": str(lineage), "matched": matched, "restarted": restarted,
               "skipped": skipped, "rolled_back": rolled_back, "failed": failed}
     log_path = Path(log_path)

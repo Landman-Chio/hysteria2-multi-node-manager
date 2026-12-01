@@ -84,6 +84,22 @@ class CertificateRenewalHookTests(unittest.TestCase):
         self.assertEqual(sum(1 for x in calls if x[1] == "restart"), 2)
         self.assertTrue(self.log.is_file())
 
+    def test_missing_node_domain_rolls_back_renewed_lineage(self):
+        self.add_node("node-a", "edge-a", domain="")
+        self.snapshot()
+        calls = []
+        def runner(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "active", "")
+        validate = mock.Mock()
+        result = self.run_renewal(runner, validate)
+        self.assertEqual(result["rolled_back"], ["edge-a"])
+        self.assertTrue(result["failed"][0]["rolled_back"])
+        validate.assert_not_called()
+        config = __import__("yaml").safe_load((self.nodes / "node-a" / "config.yaml").read_text())
+        self.assertEqual(Path(config["tls"]["cert"]).read_text(), "old-cert")
+        self.assertEqual(sum(1 for item in calls if item[1] == "restart"), 1)
+
     def test_stopped_node_is_not_started_or_restarted(self):
         self.add_node("node-a", "edge-a")
         self.snapshot()
